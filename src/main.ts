@@ -5,7 +5,8 @@ import './styles/reader.css';
 
 import { applySettingsToDocument, loadSettings } from './storage/settings-store.js';
 import { mountBookshelfView } from './ui/bookshelf/bookshelf-view.js';
-import { getCurrentRoute, navigateToBookshelf, subscribeRoute, type AppRoute } from './ui/router.js';
+import { mountReaderView } from './ui/reader/reader-view.js';
+import { getCurrentRoute, subscribeRoute, type AppRoute } from './ui/router.js';
 
 export function bootstrap(): void {
   const root = document.getElementById('app');
@@ -26,9 +27,7 @@ export function bootstrap(): void {
       return;
     }
 
-    // 阶段 5 替换为完整阅读页
-    root.innerHTML = `<main class="reader-page"><p>正在准备阅读页…</p></main>`;
-    navigateToBookshelf();
+    cleanupCurrentView = mountReaderView(root, route.bookId);
   };
 
   subscribeRoute(renderRoute);
