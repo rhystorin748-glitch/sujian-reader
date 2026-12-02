@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>素笺 · 本地电子书阅读器</title>
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('local-ebook-reader:settings:v1');
+          if (!raw) return;
+          var parsed = JSON.parse(raw);
+          if (parsed && (parsed.theme === 'light' || parsed.theme === 'sepia' || parsed.theme === 'dark')) {
+            document.documentElement.dataset.theme = parsed.theme;
+          }
+        } catch (e) {
+          // ignore corrupted storage
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

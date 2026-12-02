@@ -1,0 +1,82 @@
+export type BookFormat = 'epub' | 'txt';
+export type ReadingMode = 'scroll' | 'paginated';
+export type ReaderTheme = 'light' | 'sepia' | 'dark';
+export type ReaderFontFamily = 'system' | 'serif' | 'sans';
+
+/** 书架展示用的轻量元数据（存于 IndexedDB books 表） */
+export interface BookMeta {
+  id: string;
+  title: string;
+  author: string;
+  format: BookFormat;
+  fileSize: number;
+  coverDataUrl: string;
+  chapterCount: number;
+  totalChars: number;
+  addedAt: number;
+  lastReadAt: number;
+  progressPercent: number;
+}
+
+/** 书籍原文件（独立存于 IndexedDB bookFiles 表，避免打开书架时加载大体积二进制） */
+export interface BookFileRecord {
+  bookId: string;
+  fileName: string;
+  data: ArrayBuffer;
+}
+
+/** 解析后的统一章节结构（阅读时按需载入内存） */
+export interface Chapter {
+  index: number;
+  id: string;
+  title: string;
+  href?: string;
+  charCount: number;
+  getHtml: () => Promise<string>;
+}
+
+export interface TocItem {
+  title: string;
+  chapterIndex: number;
+  anchor?: string;
+  level: number;
+}
+
+export interface ParsedBook {
+  title: string;
+  author: string;
+  coverDataUrl?: string;
+  chapters: Chapter[];
+  toc: TocItem[];
+  cleanup: () => void;
+}
+
+/** 阅读进度（存于 IndexedDB progress 表） */
+export interface ReadingProgress {
+  bookId: string;
+  chapterIndex: number;
+  chapterRatio: number;
+  percent: number;
+  updatedAt: number;
+}
+
+/** 轻量书签（存于 IndexedDB bookmarks 表） */
+export interface Bookmark {
+  id: string;
+  bookId: string;
+  chapterIndex: number;
+  chapterTitle: string;
+  chapterRatio: number;
+  excerpt: string;
+  createdAt: number;
+}
+
+/** 全局排版与主题设置（存于 localStorage） */
+export interface ReaderSettings {
+  theme: ReaderTheme;
+  mode: ReadingMode;
+  fontSize: number;
+  lineHeight: number;
+  contentWidth: number;
+  fontFamily: ReaderFontFamily;
+}

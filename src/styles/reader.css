@@ -1,0 +1,6 @@
+/* Reader styles will be expanded in Stage 5 */
+.reader-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
