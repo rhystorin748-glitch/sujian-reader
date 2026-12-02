@@ -33,6 +33,7 @@ export class PagedEngine {
   private currentPage = 0;
   private totalPages = 1;
   private currentRatio = 0;
+  private pointerDownPos: { x: number; y: number } | null = null;
   private resizeObserver: ResizeObserver | null = null;
 
   constructor(container: HTMLElement, callbacks: PagedEngineCallbacks) {
@@ -81,6 +82,7 @@ export class PagedEngine {
     container.innerHTML = '';
     container.appendChild(this.viewport);
 
+    this.viewport.addEventListener('pointerdown', this.handlePointerDown);
     this.viewport.addEventListener('click', this.handleViewportClick);
 
     if (typeof ResizeObserver !== 'undefined') {
@@ -175,6 +177,7 @@ export class PagedEngine {
   }
 
   destroy(): void {
+    this.viewport.removeEventListener('pointerdown', this.handlePointerDown);
     this.viewport.removeEventListener('click', this.handleViewportClick);
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
@@ -226,6 +229,10 @@ export class PagedEngine {
     return this.article.querySelector(`a[name="${CSS.escape(anchor)}"]`);
   }
 
+  private readonly handlePointerDown = (event: PointerEvent): void => {
+    this.pointerDownPos = { x: event.clientX, y: event.clientY };
+  };
+
   private readonly handleViewportClick = (event: MouseEvent): void => {
     const target = event.target as HTMLElement | null;
     if (target?.closest('button')) return;
@@ -240,8 +247,12 @@ export class PagedEngine {
 
     if (target?.closest('a')) return;
 
+    // 拖拽选字时不触发翻页或切换工具栏
+    const dragDistance = this.pointerDownPos
+      ? Math.hypot(event.clientX - this.pointerDownPos.x, event.clientY - this.pointerDownPos.y)
+      : 0;
     const selectedText = window.getSelection()?.toString().trim();
-    if (selectedText) return;
+    if (dragDistance > 6 && selectedText) return;
 
     const rect = this.viewport.getBoundingClientRect();
     const clickRatioX = (event.clientX - rect.left) / Math.max(1, rect.width);

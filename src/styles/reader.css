@@ -380,11 +380,15 @@
   display: flex;
   flex-direction: column;
   transform: translateX(100%);
-  transition: transform var(--transition-normal);
+  pointer-events: none;
+  visibility: hidden;
+  transition: transform var(--transition-normal), visibility var(--transition-normal);
 }
 
 .reader-drawer.is-open {
   transform: translateX(0);
+  pointer-events: auto;
+  visibility: visible;
 }
 
 .drawer-header {

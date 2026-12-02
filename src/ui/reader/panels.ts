@@ -117,7 +117,7 @@ export class ReaderPanels {
 
     if (activeBtn) {
       window.requestAnimationFrame(() => {
-        activeBtn?.scrollIntoView({ block: 'center' });
+        activeBtn?.scrollIntoView?.({ block: 'center' });
       });
     }
   }

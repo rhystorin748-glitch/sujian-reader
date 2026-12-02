@@ -89,7 +89,7 @@ export class ScrollEngine {
       const target = this.findAnchorElement(params.anchor);
       if (target) {
         this.suppressScrollEvent = true;
-        target.scrollIntoView({ block: 'start' });
+        target.scrollIntoView?.({ block: 'start' });
         this.currentRatio = scrollPositionToRatio(
           this.viewport.scrollTop,
           this.viewport.scrollHeight,
