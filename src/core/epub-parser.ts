@@ -117,6 +117,42 @@ function guessImageMime(path: string, fallback = 'image/jpeg'): string {
   return fallback;
 }
 
+function normalizeImageMime(mediaType: string | undefined, path: string): string {
+  const cleaned = (mediaType ?? '').trim().toLowerCase();
+  if (cleaned === 'image/jpg') return 'image/jpeg';
+  if (cleaned.startsWith('image/')) return cleaned;
+  return guessImageMime(path);
+}
+
+function findFirstAnchorInNavLi(li: Element): Element | undefined {
+  for (const child of Array.from(li.children)) {
+    const local = (child.localName || child.tagName).toLowerCase();
+    if (local === 'ol' || local === 'ul') continue;
+    if (local === 'a') return child;
+    const nested = findFirstAnchorInNavLi(child);
+    if (nested) return nested;
+  }
+  return undefined;
+}
+
+function extractCoverHrefFromHtml(rawHtml: string): string | null {
+  const doc = parseXml(rawHtml);
+  const imgs = findElementsByLocalName(doc, 'img');
+  for (const img of imgs) {
+    const src = img.getAttribute('src')?.trim();
+    if (src) return src;
+  }
+  const svgImages = findElementsByLocalName(doc, 'image');
+  for (const img of svgImages) {
+    const href =
+      img.getAttribute('href')?.trim() ||
+      img.getAttribute('xlink:href')?.trim() ||
+      img.getAttributeNS('http://www.w3.org/1999/xlink', 'href')?.trim();
+    if (href) return href;
+  }
+  return null;
+}
+
 function checkDrmEncryption(encryptionXml: string): boolean {
   const doc = parseXml(encryptionXml);
   const encryptedDataEls = findElementsByLocalName(doc, 'EncryptedData');
@@ -179,9 +215,7 @@ function parseNavToc(
     for (const child of Array.from(ol.children)) {
       if ((child.localName || child.tagName).toLowerCase() !== 'li') continue;
 
-      const anchorEl = Array.from(child.children).find(
-        (c) => (c.localName || c.tagName).toLowerCase() === 'a',
-      );
+      const anchorEl = findFirstAnchorInNavLi(child);
       if (anchorEl) {
         const title = anchorEl.textContent?.replace(/\s+/g, ' ').trim() ?? '';
         const rawHref = anchorEl.getAttribute('href')?.trim() ?? '';
@@ -224,7 +258,10 @@ function parseNcxToc(
     for (const child of Array.from(parent.children)) {
       if ((child.localName || child.tagName).toLowerCase() !== 'navpoint') continue;
 
-      const labelEl = findElementsByLocalName(child, 'text')[0];
+      const navLabelEl = Array.from(child.children).find(
+        (c) => (c.localName || c.tagName).toLowerCase() === 'navlabel',
+      );
+      const labelEl = navLabelEl ? findElementsByLocalName(navLabelEl, 'text')[0] : undefined;
       const contentEl = Array.from(child.children).find(
         (c) => (c.localName || c.tagName).toLowerCase() === 'content',
       );
@@ -369,7 +406,42 @@ export async function parseEpub(
       }
     }
   }
-  // 4c. 常见 cover 命名兜底
+  // 4c. EPUB 2 guide[type="cover"] 指向封面 XHTML 页时的封面图提取
+  if (!coverItem) {
+    const guideEl = findElementsByLocalName(opfDoc, 'guide')[0];
+    const refEls = guideEl ? findElementsByLocalName(guideEl, 'reference') : [];
+    const coverRef = refEls.find((el) => (el.getAttribute('type') || '').toLowerCase() === 'cover');
+    const coverRefHref = coverRef?.getAttribute('href')?.trim();
+    if (coverRefHref) {
+      const { pathPart } = splitHrefAndAnchor(coverRefHref);
+      const coverPagePath = resolveRelativePath(opfPath, pathPart);
+      if (zip.hasEntry(coverPagePath)) {
+        try {
+          const coverPageHtml = await zip.readText(coverPagePath);
+          const imgHref = extractCoverHrefFromHtml(coverPageHtml);
+          if (imgHref) {
+            const imgPath = resolveRelativePath(coverPagePath, imgHref);
+            const byManifest =
+              manifestByPath.get(imgPath) ?? manifestByPath.get(imgPath.toLowerCase());
+            if (byManifest && byManifest.mediaType.startsWith('image/')) {
+              coverItem = byManifest;
+            } else if (zip.hasEntry(imgPath)) {
+              coverItem = {
+                id: '__guide_cover__',
+                href: imgHref,
+                path: imgPath,
+                mediaType: guessImageMime(imgPath),
+                properties: new Set(),
+              };
+            }
+          }
+        } catch {
+          // 忽略封面页解析异常，继续走后续兜底
+        }
+      }
+    }
+  }
+  // 4d. 常见 cover 命名兜底
   if (!coverItem) {
     for (const item of manifestById.values()) {
       if (
@@ -386,7 +458,7 @@ export async function parseEpub(
   if (coverItem && zip.hasEntry(coverItem.path)) {
     try {
       const coverBytes = await zip.readBytes(coverItem.path);
-      const mime = coverItem.mediaType || guessImageMime(coverItem.path);
+      const mime = normalizeImageMime(coverItem.mediaType, coverItem.path);
       coverDataUrl = `data:${mime};base64,${bytesToBase64(coverBytes)}`;
     } catch {
       coverDataUrl = undefined;
@@ -447,7 +519,7 @@ export async function parseEpub(
       const bytes = await zip.readBytes(resolved);
       const manifestEntry =
         manifestByPath.get(resolved) ?? manifestByPath.get(resolved.toLowerCase());
-      const mime = manifestEntry?.mediaType || guessImageMime(resolved);
+      const mime = normalizeImageMime(manifestEntry?.mediaType, resolved);
       const copy = new Uint8Array(bytes.byteLength);
       copy.set(bytes);
       const blob = new Blob([copy], { type: mime });
@@ -471,7 +543,12 @@ export async function parseEpub(
   const chapters: Chapter[] = [];
   for (let i = 0; i < spineItems.length; i++) {
     const item = spineItems[i]!;
-    const rawHtml = await zip.readText(item.path);
+    let rawHtml = '';
+    try {
+      rawHtml = await zip.readText(item.path);
+    } catch {
+      rawHtml = '<p>（该章节内容读取失败）</p>';
+    }
     const charCount = Math.max(1, extractPlainTextLength(rawHtml));
     const chapterTitle =
       tocTitleByChapter.get(i) ?? extractHeadingFromHtml(rawHtml) ?? `第 ${i + 1} 章`;
@@ -486,7 +563,12 @@ export async function parseEpub(
       charCount,
       getHtml: async () => {
         if (sanitizedCache !== null) return sanitizedCache;
-        const freshRaw = await zip.readText(item.path);
+        let freshRaw = rawHtml;
+        try {
+          freshRaw = await zip.readText(item.path);
+        } catch {
+          freshRaw = '<p>（该章节内容读取失败）</p>';
+        }
         sanitizedCache = await sanitizeEpubHtml(freshRaw, {
           resolveResource: (rawSrc) => resolveImageToBlobUrl(item.path, rawSrc),
           resolveInternalHref: (rawHref) => {

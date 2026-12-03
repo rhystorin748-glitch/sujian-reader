@@ -288,6 +288,109 @@ export async function buildDrmEpubSample(): Promise<ArrayBuffer> {
   ]);
 }
 
+/**
+ * 模拟真实世界中常见的复杂 EPUB：
+ * - 带 ./ 前导 ZIP 路径与文件末尾冗余空字节
+ * - 通过 EPUB 2 guide[type="cover"] + SVG <image xlink:href> 嵌入封面
+ * - 正文含 XHTML 自闭合 <a id="..." /> 与 <div class="sep" /> 标签
+ * - EPUB 3 nav 含 <span><a> 嵌套与多级分组
+ */
+export async function buildComplexRealWorldEpubSample(): Promise<ArrayBuffer> {
+  const containerXml = `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>`;
+
+  const opfXml = `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>复杂排版实测卷</dc:title>
+    <dc:creator>实战测试作者</dc:creator>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="cover-page" href="text/cover.xhtml" media-type="application/xhtml+xml"/>
+    <item id="ch1" href="text/ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="notes" href="text/notes.xhtml" media-type="application/xhtml+xml"/>
+    <item id="cover-art" href="images/front-art.png" media-type="image/png"/>
+  </manifest>
+  <spine>
+    <itemref idref="cover-page"/>
+    <itemref idref="ch1"/>
+    <itemref idref="notes"/>
+  </spine>
+  <guide>
+    <reference type="cover" title="封面" href="text/cover.xhtml"/>
+  </guide>
+</package>`;
+
+  const navXhtml = `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+  <body>
+    <nav epub:type="toc">
+      <ol>
+        <li>
+          <span><a href="text/ch1.xhtml">第一章 自闭合与插图</a></span>
+          <ol>
+            <li><a href="text/ch1.xhtml#after-self-close">自闭合锚点之后</a></li>
+          </ol>
+        </li>
+        <li><a href="text/notes.xhtml">注释附录</a></li>
+      </ol>
+    </nav>
+  </body>
+</html>`;
+
+  const coverXhtml = `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <body>
+    <div class="cover">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" width="600" height="800">
+        <image width="600" height="800" xlink:href="../images/front-art.png"/>
+      </svg>
+    </div>
+  </body>
+</html>`;
+
+  const ch1Xhtml = `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+  <body>
+    <h1>第一章 自闭合与插图</h1>
+    <a id="after-self-close" />
+    <div class="sep" />
+    <p class="normal-para">自闭合锚点后面的正文必须是普通段落，不能被错误包裹在链接标签中。</p>
+    <p>查阅脚注：<a href="notes.xhtml#fn1">[1]</a></p>
+    <p><img src="../images/front-art.png" alt="插图样本" width="1200" height="1600" /></p>
+  </body>
+</html>`;
+
+  const notesXhtml = `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+  <body>
+    <h1>注释附录</h1>
+    <p id="fn1">[1] 这是跨章脚注正文内容。<a href="ch1.xhtml#after-self-close">返回正文</a></p>
+  </body>
+</html>`;
+
+  const zipBuf = await buildZip([
+    { name: './mimetype', content: 'application/epub+zip', compress: false },
+    { name: './META-INF/container.xml', content: containerXml, compress: true },
+    { name: './OEBPS/content.opf', content: opfXml, compress: true },
+    { name: './OEBPS/nav.xhtml', content: navXhtml, compress: true },
+    { name: './OEBPS/text/cover.xhtml', content: coverXhtml, compress: true },
+    { name: './OEBPS/text/ch1.xhtml', content: ch1Xhtml, compress: true },
+    { name: './OEBPS/text/notes.xhtml', content: notesXhtml, compress: true },
+    { name: './OEBPS/images/front-art.png', content: TINY_PNG_BYTES, compress: false },
+  ]);
+
+  // 在 ZIP 末尾追加 8 字节冗余空数据，模拟非规范工具打包的真实 EPUB
+  const padded = new Uint8Array(zipBuf.byteLength + 8);
+  padded.set(new Uint8Array(zipBuf), 0);
+  return padded.buffer;
+}
+
 export function encodeUtf16LeWithBom(text: string): ArrayBuffer {
   const bytes = new Uint8Array(2 + text.length * 2);
   bytes[0] = 0xff;

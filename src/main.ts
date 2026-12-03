@@ -3,6 +3,7 @@ import './styles/base.css';
 import './styles/bookshelf.css';
 import './styles/reader.css';
 
+import { initPwa } from './pwa/pwa-manager.js';
 import { applySettingsToDocument, loadSettings } from './storage/settings-store.js';
 import { mountBookshelfView } from './ui/bookshelf/bookshelf-view.js';
 import { mountReaderView } from './ui/reader/reader-view.js';
@@ -13,6 +14,7 @@ export function bootstrap(): void {
   if (!root) return;
 
   applySettingsToDocument(loadSettings());
+  initPwa();
 
   let cleanupCurrentView: (() => void) | null = null;
 

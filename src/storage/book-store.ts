@@ -103,6 +103,22 @@ export async function deleteBookmark(bookmarkId: string): Promise<void> {
   await transactionComplete(tx);
 }
 
+export async function listAllProgress(): Promise<ReadingProgress[]> {
+  const db = await openReaderDb();
+  const tx = db.transaction(STORE_PROGRESS, 'readonly');
+  return requestToPromise(
+    tx.objectStore(STORE_PROGRESS).getAll() as IDBRequest<ReadingProgress[]>,
+  );
+}
+
+export async function listAllBookmarks(): Promise<Bookmark[]> {
+  const db = await openReaderDb();
+  const tx = db.transaction(STORE_BOOKMARKS, 'readonly');
+  return requestToPromise(
+    tx.objectStore(STORE_BOOKMARKS).getAll() as IDBRequest<Bookmark[]>,
+  );
+}
+
 /** 级联删除：在单个事务内清理书籍元数据、原文件、进度与全部书签 */
 export async function deleteBook(bookId: string): Promise<void> {
   const db = await openReaderDb();

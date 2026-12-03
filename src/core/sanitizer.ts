@@ -119,6 +119,8 @@ const ALLOWED_ATTRS = new Set([
   'lang',
   'viewbox',
   'preserveaspectratio',
+  'width',
+  'height',
   'd',
   'x',
   'y',
@@ -182,10 +184,72 @@ function sanitizeInlineStyle(styleValue: string): string {
   return safeDeclarations.join('; ');
 }
 
+const DIMENSION_ALLOWED_TAGS = new Set(['svg', 'image', 'rect']);
+
+function copyNodeIntoHtmlDoc(source: Node, targetDoc: Document, inSvg = false): Node | null {
+  if (source.nodeType === Node.TEXT_NODE) {
+    return targetDoc.createTextNode(source.nodeValue ?? '');
+  }
+  if (source.nodeType === Node.COMMENT_NODE) {
+    return null;
+  }
+  if (source.nodeType !== Node.ELEMENT_NODE) {
+    return null;
+  }
+
+  const el = source as Element;
+  const localName = (el.localName || el.tagName).toLowerCase();
+  const isSvgNode = inSvg || localName === 'svg' || el.namespaceURI === 'http://www.w3.org/2000/svg';
+  const clone = isSvgNode
+    ? targetDoc.createElementNS('http://www.w3.org/2000/svg', el.localName || localName)
+    : targetDoc.createElement(localName);
+
+  for (const attr of Array.from(el.attributes)) {
+    const attrName = attr.name;
+    if (attrName === 'xmlns' || attrName.startsWith('xmlns:')) continue;
+    try {
+      clone.setAttribute(attrName, attr.value);
+    } catch {
+      // 忽略无效属性名
+    }
+  }
+
+  for (const child of Array.from(el.childNodes)) {
+    const copied = copyNodeIntoHtmlDoc(child, targetDoc, isSvgNode);
+    if (copied) clone.appendChild(copied);
+  }
+  return clone;
+}
+
 function parseXhtmlOrHtml(rawHtml: string): Document {
   const parser = new DOMParser();
-  const htmlDoc = parser.parseFromString(rawHtml, 'text/html');
-  return htmlDoc;
+  const looksLikeXhtml =
+    /^\s*<\?xml\b/i.test(rawHtml) ||
+    /xmlns\s*=\s*["']http:\/\/www\.w3\.org\/1999\/xhtml["']/i.test(rawHtml) ||
+    /<(?:a|div|span|p|section|aside|h[1-6]|blockquote)\b[^>]*\/>/i.test(rawHtml);
+
+  if (looksLikeXhtml) {
+    try {
+      const xmlDoc = parser.parseFromString(rawHtml, 'application/xhtml+xml');
+      if (!xmlDoc.querySelector('parsererror')) {
+        const xmlBody =
+          xmlDoc.getElementsByTagName('body')[0] ??
+          xmlDoc.getElementsByTagNameNS('http://www.w3.org/1999/xhtml', 'body')[0];
+        if (xmlBody) {
+          const htmlDoc = parser.parseFromString('<!DOCTYPE html><html><body></body></html>', 'text/html');
+          for (const child of Array.from(xmlBody.childNodes)) {
+            const copied = copyNodeIntoHtmlDoc(child, htmlDoc, false);
+            if (copied) htmlDoc.body.appendChild(copied);
+          }
+          return htmlDoc;
+        }
+      }
+    } catch {
+      // 回退到宽容的 HTML 解析模式
+    }
+  }
+
+  return parser.parseFromString(rawHtml, 'text/html');
 }
 
 export async function sanitizeEpubHtml(
@@ -255,6 +319,11 @@ async function cleanAttributes(
     const value = attr.value.trim();
 
     if (name.startsWith('on') || !ALLOWED_ATTRS.has(name)) {
+      el.removeAttribute(attr.name);
+      continue;
+    }
+
+    if ((name === 'width' || name === 'height') && !DIMENSION_ALLOWED_TAGS.has(tag)) {
       el.removeAttribute(attr.name);
       continue;
     }

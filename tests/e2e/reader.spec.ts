@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import {
+  buildComplexRealWorldEpubSample,
   buildDrmEpubSample,
   buildEpub2Sample,
   buildEpub3Sample,
@@ -279,5 +280,197 @@ test.describe('本地 Web 电子书阅读器端到端验收', () => {
     // 点击左侧 30% 区域翻回上一页
     await page.mouse.click(box!.x + box!.width * 0.15, box!.y + box!.height * 0.5);
     await expect(page.getByTestId('reader-chapter-progress')).toHaveText(initialPageStatus!);
+  });
+
+  test('数据备份与恢复：导出 JSON、清库重导后按书籍指纹自动还原进度/书签/主题', async ({
+    page,
+  }) => {
+    // 记录最近一次下载的 JSON Blob 文本，同时保持真实浏览器下载行为
+    await page.addInitScript(() => {
+      const origCreate = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (obj: Blob | MediaSource) => {
+        if (obj instanceof Blob && obj.type.includes('application/json')) {
+          void obj.text().then((txt) => {
+            (window as unknown as { __lastBackupJson?: string }).__lastBackupJson = txt;
+          });
+        }
+        return origCreate(obj);
+      };
+    });
+
+    const txtBuf = makeLongTxtBuffer();
+    await page.goto('/');
+
+    // 1. 导入书籍并产生阅读进度、书签和自定义主题/字号
+    await page.getByTestId('book-file-input').setInputFiles([
+      {
+        name: '江南手记.txt',
+        mimeType: 'text/plain',
+        buffer: txtBuf,
+      },
+    ]);
+    await expect(page.getByTestId('book-card')).toHaveCount(1);
+
+    await page.getByTestId('book-card').first().click();
+    await expect(page.getByTestId('reader-page')).toBeVisible();
+
+    // 跳转到第二章并添加书签、切换为夜间主题
+    await page.getByTestId('reader-toc-btn').click();
+    await page.getByTestId('toc-item').filter({ hasText: '第二章 午后书店' }).click();
+    await expect(page.getByTestId('reader-chapter-title')).toHaveText('第二章 午后书店');
+
+    await page.getByTestId('reader-quick-bookmark-btn').click();
+    await expect(page.getByTestId('reader-quick-bookmark-btn')).toContainText('已加签');
+
+    await page.getByTestId('reader-settings-btn').click();
+    await page.getByTestId('theme-dark').click();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+
+    // 返回书架并打开备份弹窗导出 JSON
+    await page.getByTestId('reader-back-btn').click();
+    await expect(page.getByTestId('book-grid')).toBeVisible();
+
+    await page.getByTestId('bookshelf-backup-btn').click();
+    await expect(page.getByTestId('backup-modal')).toBeVisible();
+    await expect(page.getByTestId('backup-summary')).toContainText('1');
+
+    const downloadPromise = page.waitForEvent('download');
+    await page.getByTestId('backup-export-btn').click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toMatch(/^sujian-backup-\d{4}-\d{2}-\d{2}\.json$/);
+
+    await page.waitForFunction(
+      () => Boolean((window as unknown as { __lastBackupJson?: string }).__lastBackupJson),
+    );
+    const exportedJson = await page.evaluate(
+      () => (window as unknown as { __lastBackupJson?: string }).__lastBackupJson ?? '',
+    );
+    expect(exportedJson).toContain('"app": "local-ebook-reader"');
+    expect(exportedJson).toContain('江南手记');
+
+    await page.getByTestId('backup-modal-close').click();
+
+    // 2. 模拟清空数据：移除书籍、切回日间主题，再重新导入同一本原文件（生成全新 bookId）
+    await page.getByTestId('book-delete-btn').first().click();
+    await page.getByTestId('confirm-ok').click();
+    await expect(page.getByTestId('empty-bookshelf')).toBeVisible();
+
+    await page.getByTestId('bookshelf-theme-toggle').click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+
+    await page.getByTestId('book-file-input').setInputFiles([
+      {
+        name: '江南手记.txt',
+        mimeType: 'text/plain',
+        buffer: txtBuf,
+      },
+    ]);
+    await expect(page.getByTestId('book-progress-label').first()).toHaveText('未开始阅读');
+
+    // 3. 通过备份弹窗先测试非法 JSON 错误拦截，再导入刚才导出的合法备份
+    await page.getByTestId('bookshelf-backup-btn').click();
+    await page.getByTestId('backup-restore-input').setInputFiles([
+      {
+        name: 'broken.json',
+        mimeType: 'application/json',
+        buffer: toUploadBuffer(new TextEncoder().encode('{bad json')),
+      },
+    ]);
+    await expect(page.getByTestId('backup-restore-result')).toContainText('有效的 JSON 格式');
+
+    await page.getByTestId('backup-restore-input').setInputFiles([
+      {
+        name: 'sujian-backup.json',
+        mimeType: 'application/json',
+        buffer: toUploadBuffer(new TextEncoder().encode(exportedJson)),
+      },
+    ]);
+    await expect(page.getByTestId('backup-restore-result')).toContainText('匹配 1 本书');
+    await expect(page.getByTestId('backup-restore-result')).toContainText('新增 1 条书签');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+
+    await page.getByTestId('backup-modal-close').click();
+    await expect(page.getByTestId('book-progress-label').first()).toContainText('已读');
+
+    // 4. 点开书籍确认续读到第二章且书签已完整还原
+    await page.getByTestId('book-card').first().click();
+    await expect(page.getByTestId('reader-chapter-title')).toHaveText('第二章 午后书店');
+    await page.getByTestId('reader-bookmarks-btn').click();
+    await expect(page.getByTestId('bookmark-item')).toHaveCount(1);
+    await expect(page.getByTestId('bookmark-item').first()).toContainText('第二章 午后书店');
+  });
+
+  test('真实复杂 EPUB 渲染体检与 PWA Manifest / 图标 / theme-color 验证', async ({
+    page,
+    request,
+  }) => {
+    const complexEpubBuf = toUploadBuffer(await buildComplexRealWorldEpubSample());
+
+    await page.goto('/');
+
+    // 1. 校验 PWA manifest 与全部声明图标可正常访问
+    const manifestHref = await page.locator('link[rel="manifest"]').getAttribute('href');
+    expect(manifestHref).toBe('./manifest.webmanifest');
+
+    const manifestResp = await request.get('/manifest.webmanifest');
+    expect(manifestResp.status()).toBe(200);
+    const manifest = (await manifestResp.json()) as {
+      name: string;
+      display: string;
+      icons: Array<{ src: string; sizes: string }>;
+    };
+    expect(manifest.display).toBe('standalone');
+    expect(manifest.icons.length).toBeGreaterThanOrEqual(3);
+
+    for (const icon of manifest.icons) {
+      const iconUrl = icon.src.replace(/^\.\//, '/');
+      const iconResp = await request.get(iconUrl);
+      expect(iconResp.status()).toBe(200);
+    }
+
+    // 主题切换同步 <meta name="theme-color">
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#f7f5f0');
+    await page.getByTestId('bookshelf-theme-toggle').click();
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#f3ebd8');
+    await page.getByTestId('bookshelf-theme-toggle').click();
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#15181e');
+
+    // 2. 导入复杂真实 EPUB 验证封面提取、SVG 插图渲染、自闭合 XHTML 锚点与跨章脚注
+    await page.getByTestId('book-file-input').setInputFiles([
+      {
+        name: '复杂排版实测卷.epub',
+        mimeType: 'application/epub+zip',
+        buffer: complexEpubBuf,
+      },
+    ]);
+    await expect(page.getByTestId('book-card')).toHaveCount(1);
+    await expect(page.getByTestId('book-grid')).toContainText('复杂排版实测卷');
+
+    await page.getByTestId('book-card').first().click();
+    await expect(page.getByTestId('reader-page')).toBeVisible();
+
+    // 封面页 SVG <image> 具备正常非零渲染尺寸
+    const svgImageBox = await page.locator('.reader-article svg image').boundingBox();
+    expect(svgImageBox).not.toBeNull();
+    expect(svgImageBox!.width).toBeGreaterThan(20);
+    expect(svgImageBox!.height).toBeGreaterThan(20);
+
+    // 通过目录跳到第一章，验证自闭合 <a id="after-self-close" /> 后面的正文不是 <a> 的子元素
+    await page.getByTestId('reader-toc-btn').click();
+    await page.getByTestId('toc-item').filter({ hasText: '第一章 自闭合与插图' }).click();
+    await expect(page.getByTestId('reader-chapter-title')).toHaveText('第一章 自闭合与插图');
+
+    const isInsideLink = await page.locator('.reader-article p.normal-para').evaluate((el) =>
+      Boolean(el.closest('a')),
+    );
+    expect(isInsideLink).toBe(false);
+
+    // 点击跨章脚注链接跳转至注释附录，再点击返回正文
+    await page.locator('.reader-article a[data-epub-href="2#fn1"]').click();
+    await expect(page.getByTestId('reader-chapter-title')).toHaveText('注释附录');
+    await expect(page.getByTestId('reader-article')).toContainText('这是跨章脚注正文内容');
+    await page.locator('.reader-article a[data-epub-href="1#after-self-close"]').click();
+    await expect(page.getByTestId('reader-chapter-title')).toHaveText('第一章 自闭合与插图');
   });
 });

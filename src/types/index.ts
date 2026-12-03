@@ -80,3 +80,53 @@ export interface ReaderSettings {
   contentWidth: number;
   fontFamily: ReaderFontFamily;
 }
+
+export interface BackupProgressRecord {
+  chapterIndex: number;
+  chapterRatio: number;
+  percent: number;
+  updatedAt: number;
+}
+
+export interface BackupBookmarkRecord {
+  id: string;
+  chapterIndex: number;
+  chapterTitle: string;
+  chapterRatio: number;
+  excerpt: string;
+  createdAt: number;
+}
+
+export interface BackupBookEntry {
+  bookId: string;
+  title: string;
+  author: string;
+  format: BookFormat;
+  fileSize: number;
+  chapterCount: number;
+  progress?: BackupProgressRecord;
+  bookmarks: BackupBookmarkRecord[];
+}
+
+export interface ReaderBackupV1 {
+  schemaVersion: 1;
+  app: 'local-ebook-reader';
+  exportedAt: number;
+  settings: ReaderSettings;
+  books: BackupBookEntry[];
+}
+
+export interface BackupSummary {
+  bookCount: number;
+  booksWithProgressCount: number;
+  bookmarkCount: number;
+}
+
+export interface BackupRestoreResult {
+  settings: ReaderSettings;
+  matchedBooks: number;
+  restoredProgressCount: number;
+  restoredBookmarksCount: number;
+  skippedDuplicateBookmarksCount: number;
+  unmatchedBooks: string[];
+}

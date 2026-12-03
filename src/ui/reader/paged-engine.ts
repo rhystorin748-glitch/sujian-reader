@@ -33,7 +33,8 @@ export class PagedEngine {
   private currentPage = 0;
   private totalPages = 1;
   private currentRatio = 0;
-  private pointerDownPos: { x: number; y: number } | null = null;
+  private pointerDownPos: { x: number; y: number; pointerType: string } | null = null;
+  private suppressNextClick = false;
   private resizeObserver: ResizeObserver | null = null;
 
   constructor(container: HTMLElement, callbacks: PagedEngineCallbacks) {
@@ -83,6 +84,7 @@ export class PagedEngine {
     container.appendChild(this.viewport);
 
     this.viewport.addEventListener('pointerdown', this.handlePointerDown);
+    this.viewport.addEventListener('pointerup', this.handlePointerUp);
     this.viewport.addEventListener('click', this.handleViewportClick);
 
     if (typeof ResizeObserver !== 'undefined') {
@@ -101,7 +103,11 @@ export class PagedEngine {
       img.addEventListener(
         'load',
         () => {
+          const prevTotal = this.totalPages;
           this.recomputeLayout(this.currentRatio, false);
+          if (this.totalPages !== prevTotal) {
+            this.callbacks.onRatioChange(this.currentRatio, this.currentPage, this.totalPages);
+          }
         },
         { once: true },
       );
@@ -178,6 +184,7 @@ export class PagedEngine {
 
   destroy(): void {
     this.viewport.removeEventListener('pointerdown', this.handlePointerDown);
+    this.viewport.removeEventListener('pointerup', this.handlePointerUp);
     this.viewport.removeEventListener('click', this.handleViewportClick);
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
@@ -185,6 +192,8 @@ export class PagedEngine {
 
   private recomputeLayout(preserveRatio: number, notify: boolean): void {
     const measuredWidth = Math.max(240, Math.floor(this.frame.clientWidth));
+    const measuredHeight = Math.max(200, Math.floor(this.frame.clientHeight));
+    this.frame.style.setProperty('--paged-frame-height', `${measuredHeight}px`);
     this.pageStride = measuredWidth + COLUMN_GAP;
 
     this.track.style.width = `${measuredWidth}px`;
@@ -230,10 +239,37 @@ export class PagedEngine {
   }
 
   private readonly handlePointerDown = (event: PointerEvent): void => {
-    this.pointerDownPos = { x: event.clientX, y: event.clientY };
+    this.pointerDownPos = {
+      x: event.clientX,
+      y: event.clientY,
+      pointerType: event.pointerType || 'mouse',
+    };
+    this.suppressNextClick = false;
+  };
+
+  private readonly handlePointerUp = (event: PointerEvent): void => {
+    const start = this.pointerDownPos;
+    if (!start || start.pointerType !== 'touch') return;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    const selectedText = window.getSelection()?.toString().trim();
+    if (selectedText) return;
+
+    if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      this.suppressNextClick = true;
+      if (dx < 0) {
+        this.nextPage();
+      } else {
+        this.prevPage();
+      }
+    }
   };
 
   private readonly handleViewportClick = (event: MouseEvent): void => {
+    if (this.suppressNextClick) {
+      this.suppressNextClick = false;
+      return;
+    }
     const target = event.target as HTMLElement | null;
     if (target?.closest('button')) return;
 

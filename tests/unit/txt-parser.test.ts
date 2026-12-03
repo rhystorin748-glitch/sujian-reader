@@ -75,4 +75,62 @@ describe('TXT encoding detection and parsing', () => {
     const firstHtml = await book.chapters[0]!.getHtml();
     expect(firstHtml).toContain('段落1：');
   });
+
+  it('detects GB18030 accurately even when the first 64KB are pure ASCII', () => {
+    const asciiPrefix = new TextEncoder().encode(`${'A'.repeat(70_000)}\n`);
+    // GBK: "你好世界"
+    const gbkTail = new Uint8Array([0xc4, 0xe3, 0xba, 0xc3, 0xca, 0xc0, 0xbd, 0xe7]);
+    const combined = new Uint8Array(asciiPrefix.length + gbkTail.length);
+    combined.set(asciiPrefix, 0);
+    combined.set(gbkTail, asciiPrefix.length);
+
+    const decoded = decodeTxtBuffer(combined.buffer);
+    expect(decoded.encoding).toBe('gb18030');
+    expect(decoded.text.endsWith('你好世界')).toBe(true);
+  });
+
+  it('recognizes decorated/numbered TXT headings and collapses leading TOC-only lists', () => {
+    const content = [
+      '第一章 缘起',
+      '第二章 远行',
+      '第三章 归途',
+      '第四章 尾声',
+      '',
+      '=== 第一章 缘起 ===',
+      '山谷清晨雾气未散，小路蜿蜒向前。',
+      '',
+      '002 远行',
+      '背上行囊离开旧城，2024 年春天来得很早。',
+      '',
+      '（三）归途',
+      '夜色渐浓，远处亮起了熟悉的灯火。',
+    ].join('\n');
+
+    const book = parseTxt(new TextEncoder().encode(content).buffer, '江湖行.txt');
+    expect(book.chapters.map((c) => c.title)).toEqual([
+      '目录 / 卷目',
+      '=== 第一章 缘起 ===',
+      '002 远行',
+      '（三）归途',
+    ]);
+  });
+
+  it('parses a 5MB+ Chinese TXT smoothly and splits into readable chapters', async () => {
+    const unitPara = '清晨的阳光洒在江南水乡的青石板路上，河风轻拂垂柳，远处传来悠扬的笛声。'.repeat(36);
+    const chaptersText: string[] = [];
+    for (let ch = 1; ch <= 80; ch++) {
+      chaptersText.push(`第${ch}章 岁月如歌${ch}`);
+      for (let p = 0; p < 18; p++) {
+        chaptersText.push(`第${ch}章第${p + 1}段：${unitPara}`);
+      }
+    }
+    const rawBytes = new TextEncoder().encode(chaptersText.join('\n'));
+    expect(rawBytes.byteLength).toBeGreaterThan(5 * 1024 * 1024);
+
+    const book = parseTxt(rawBytes.buffer, '长篇巨著.txt');
+    expect(book.chapters).toHaveLength(80);
+    expect(book.chapters[79]!.title).toBe('第80章 岁月如歌80');
+    const lastHtml = await book.chapters[79]!.getHtml();
+    expect(lastHtml).toContain('第80章第18段');
+  });
 });

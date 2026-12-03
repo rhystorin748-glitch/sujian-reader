@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EpubParseError, normalizePath, parseEpub, resolveRelativePath } from '../../src/core/epub-parser.js';
 import {
+  buildComplexRealWorldEpubSample,
   buildDrmEpubSample,
   buildEpub2Sample,
   buildEpub3Sample,
@@ -94,5 +95,38 @@ describe('parseEpub', () => {
       code: 'DRM_PROTECTED',
       message: '暂不支持受 DRM 加密保护的电子书',
     });
+  });
+
+  it('handles real-world EPUB quirks: ./ zip paths, trailing bytes, guide SVG cover, nested nav, and self-closing XHTML tags', async () => {
+    const buffer = await buildComplexRealWorldEpubSample();
+    const book = await parseEpub(buffer, 'complex.epub');
+
+    expect(book.title).toBe('复杂排版实测卷');
+    expect(book.coverDataUrl).toMatch(/^data:image\/png;base64,/);
+    expect(book.toc).toEqual([
+      { title: '第一章 自闭合与插图', chapterIndex: 1, level: 0 },
+      { title: '自闭合锚点之后', chapterIndex: 1, anchor: 'after-self-close', level: 1 },
+      { title: '注释附录', chapterIndex: 2, level: 0 },
+    ]);
+
+    // SVG 封面页保留 width / height，且 xlink:href 转为 Blob URL
+    const coverHtml = await book.chapters[0]!.getHtml();
+    expect(coverHtml).toContain('width="600"');
+    expect(coverHtml).toContain('height="800"');
+    expect(coverHtml).toContain('href="blob:test-1"');
+
+    // 自闭合 <a id="after-self-close" /> 不会吞噬后续段落成为链接子节点
+    const ch1Html = await book.chapters[1]!.getHtml();
+    const dom = new DOMParser().parseFromString(`<div>${ch1Html}</div>`, 'text/html');
+    const normalPara = dom.querySelector('p.normal-para');
+    expect(normalPara).not.toBeNull();
+    expect(normalPara?.closest('a')).toBeNull();
+    expect(dom.querySelector('a[data-epub-href="2#fn1"]')).not.toBeNull();
+    // img 上硬编码的超大像素 width/height 被移除以免破坏响应式版心
+    const imgEl = dom.querySelector('img');
+    expect(imgEl?.getAttribute('width')).toBeNull();
+    expect(imgEl?.getAttribute('height')).toBeNull();
+
+    book.cleanup();
   });
 });

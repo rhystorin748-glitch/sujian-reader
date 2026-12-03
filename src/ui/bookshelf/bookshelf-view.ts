@@ -1,7 +1,9 @@
 import type { BookMeta, ReaderTheme } from '../../types/index.js';
 import { importBookFiles } from '../../core/importer.js';
+import { promptPwaInstall, subscribeInstallAvailability } from '../../pwa/pwa-manager.js';
 import { deleteBook, listBooks } from '../../storage/book-store.js';
 import { applySettingsToDocument, loadSettings, saveSettings } from '../../storage/settings-store.js';
+import { showBackupModal } from '../components/backup-modal.js';
 import { showConfirmModal } from '../components/confirm-modal.js';
 import { showToast } from '../components/toast.js';
 import { navigateToReader } from '../router.js';
@@ -66,13 +68,29 @@ export function mountBookshelfView(container: HTMLElement): () => void {
   };
   updateThemeButton();
 
+  const installBtn = document.createElement('button');
+  installBtn.type = 'button';
+  installBtn.className = 'btn btn-secondary';
+  installBtn.textContent = '安装应用';
+  installBtn.title = '安装为离线桌面/手机应用';
+  installBtn.dataset.testid = 'bookshelf-install-pwa-btn';
+  installBtn.hidden = true;
+
+  const backupBtn = document.createElement('button');
+  backupBtn.type = 'button';
+  backupBtn.className = 'btn btn-secondary';
+  backupBtn.textContent = '备份';
+  backupBtn.title = '数据备份与恢复';
+  backupBtn.setAttribute('aria-label', '数据备份与恢复');
+  backupBtn.dataset.testid = 'bookshelf-backup-btn';
+
   const importBtn = document.createElement('button');
   importBtn.type = 'button';
   importBtn.className = 'btn btn-primary';
   importBtn.textContent = '+ 导入书籍';
   importBtn.dataset.testid = 'bookshelf-import-btn';
 
-  actions.append(themeBtn, importBtn);
+  actions.append(installBtn, backupBtn, themeBtn, importBtn);
   headerInner.append(brand, actions);
   header.appendChild(headerInner);
 
@@ -273,6 +291,31 @@ export function mountBookshelfView(container: HTMLElement): () => void {
     }
   };
 
+  let closeBackupModal: (() => void) | null = null;
+
+  const unsubscribeInstall = subscribeInstallAvailability((available) => {
+    if (!disposed) {
+      installBtn.hidden = !available;
+    }
+  });
+
+  installBtn.addEventListener('click', async () => {
+    const outcome = await promptPwaInstall();
+    if (outcome === 'accepted') {
+      showToast('已安装素笺阅读器，后续可直接离线打开');
+    }
+  });
+
+  backupBtn.addEventListener('click', () => {
+    closeBackupModal?.();
+    closeBackupModal = showBackupModal({
+      onRestored: async () => {
+        updateThemeButton();
+        await refreshBooks();
+      },
+    });
+  });
+
   themeBtn.addEventListener('click', () => {
     const current = loadSettings().theme;
     const nextIdx = (THEME_CYCLE.indexOf(current) + 1) % THEME_CYCLE.length;
@@ -331,6 +374,9 @@ export function mountBookshelfView(container: HTMLElement): () => void {
 
   return () => {
     disposed = true;
+    unsubscribeInstall();
+    closeBackupModal?.();
+    closeBackupModal = null;
     window.removeEventListener('dragenter', onDragEnter);
     window.removeEventListener('dragover', onDragOver);
     window.removeEventListener('dragleave', onDragLeave);

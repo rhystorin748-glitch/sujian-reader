@@ -14,12 +14,18 @@ const DEFAULT_TARGET_CHUNK_CHARS = 15_000;
 const MAX_HEADING_LENGTH = 40;
 
 const CHAPTER_HEADING_PATTERNS: RegExp[] = [
-  /^第\s*[零〇一二三四五六七八九十百千万两0-9]+\s*[章节回卷部篇集幕折](?:[\s:：、.\-—·].*)?$/,
-  /^(?:楔子|序章|序言|序|前言|引子|引言|导言|尾声|后记|跋|番外|外传|终章|大结局)(?:[\s:：、.\-—·].*)?$/,
+  /^(?:正文\s+|【|\[|☆、?)?第\s*[零〇一二三四五六七八九十百千万两0-9]+\s*[章节回卷部篇集幕折](?:】|\])?(?:[\s:：、.\-—·（(].*)?$/,
+  /^(?:楔子|序章|序言|序|前言|引子|引言|导言|尾声|后记|跋|番外|外传|终章|大结局)(?:[\s:：、.\-—·（(].*)?$/,
   /^(?:Chapter|CHAPTER|Part|PART|Book|BOOK)\s*(?:[0-9]+|[IVXLCDM]+)(?:[\s:：.\-—].*)?$/,
   /^(?:Prologue|PROLOGUE|Epilogue|EPILOGUE)(?:[\s:：.\-—].*)?$/,
   /^卷\s*[零〇一二三四五六七八九十百千万0-9]+(?:[\s:：、.\-—·].*)?$/,
+  /^(?:[0-9]{1,4})[、.\s]\s*(?![年月日元万亿个次人岁天时分秒米斤])[\u4e00-\u9fa5A-Za-z].*$/,
+  /^[（(][一二三四五六七八九十百]+[）)]\s*[\u4e00-\u9fa5A-Za-z].*$/,
 ];
+
+function stripHeadingDecorators(line: string): string {
+  return line.replace(/^[=\-*~·—#★☆◆◇\s]+|[=\-*~·—#★☆◆◇\s]+$/g, '').trim();
+}
 
 export function detectTxtEncoding(bytes: Uint8Array): TxtEncoding {
   if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
@@ -32,21 +38,33 @@ export function detectTxtEncoding(bytes: Uint8Array): TxtEncoding {
     return 'utf-16be';
   }
 
-  // 截取前 64KB 样本进行严格 UTF-8 校验，避免恰好截断在多字节字符中间
-  let sampleEnd = Math.min(bytes.length, 65536);
+  // 定位首个非 ASCII 字节，避免文件开头超过 64KB 全为英文/空行导致 GB18030 误判为 UTF-8
+  let firstNonAscii = -1;
+  for (let i = 0; i < bytes.length; i++) {
+    if (bytes[i]! >= 0x80) {
+      firstNonAscii = i;
+      break;
+    }
+  }
+  if (firstNonAscii < 0) {
+    return 'utf-8';
+  }
+
+  // 截取从首个非 ASCII 字节开始的最多 64KB 样本进行严格 UTF-8 校验，避免截断多字节字符
+  const sampleStart = firstNonAscii;
+  let sampleEnd = Math.min(bytes.length, sampleStart + 65536);
   if (sampleEnd < bytes.length) {
-    // 若末尾处于 UTF-8 续字节或起始字节位置，最多回退 3 字节到完整字符边界
     let back = 0;
-    while (back < 3 && sampleEnd > 0 && (bytes[sampleEnd - 1]! & 0xc0) === 0x80) {
+    while (back < 3 && sampleEnd > sampleStart && (bytes[sampleEnd - 1]! & 0xc0) === 0x80) {
       sampleEnd--;
       back++;
     }
-    if (sampleEnd > 0 && (bytes[sampleEnd - 1]! & 0x80) !== 0) {
+    if (sampleEnd > sampleStart && (bytes[sampleEnd - 1]! & 0x80) !== 0) {
       sampleEnd--;
     }
   }
 
-  const sample = bytes.subarray(0, sampleEnd);
+  const sample = bytes.subarray(sampleStart, sampleEnd);
   try {
     new TextDecoder('utf-8', { fatal: true }).decode(sample);
     return 'utf-8';
@@ -64,10 +82,11 @@ export function decodeTxtBuffer(buffer: ArrayBuffer): { text: string; encoding: 
 }
 
 export function isChapterHeadingLine(rawLine: string): boolean {
-  const line = rawLine.trim();
+  const line = stripHeadingDecorators(rawLine.trim());
   if (!line || line.length > MAX_HEADING_LENGTH) return false;
   // 排除以常见句末标点结尾的普通正文长句
   if (/[。！？；，,]$/.test(line) && line.length > 16) return false;
+  // 排除孤立的单字“序”“跋”被正文误判（单独出现仅当完全等于常见标题词且不带多余标点）
   return CHAPTER_HEADING_PATTERNS.some((pattern) => pattern.test(line));
 }
 
@@ -226,10 +245,37 @@ export function parseTxt(
     });
   }
 
+  // 合并文本中连续 >= 3 个无正文的空标题行（常见于网文 TXT 开头附带的纯目录清单）
+  const collapsedSections: RawSection[] = [];
+  let idx = 0;
+  while (idx < rawSections.length) {
+    const sec = rawSections[idx]!;
+    if (sec.paragraphs.length === 0) {
+      let runEnd = idx;
+      while (runEnd < rawSections.length && rawSections[runEnd]!.paragraphs.length === 0) {
+        runEnd++;
+      }
+      const runLen = runEnd - idx;
+      if (runLen >= 3) {
+        const tocLines = rawSections.slice(idx, runEnd).map((s) => s.title);
+        const mergedChars = tocLines.reduce((sum, s) => sum + s.length, 0);
+        collapsedSections.push({
+          title: '目录 / 卷目',
+          paragraphs: tocLines,
+          charCount: Math.max(1, mergedChars),
+        });
+        idx = runEnd;
+        continue;
+      }
+    }
+    collapsedSections.push(sec);
+    idx++;
+  }
+
   const finalSections: RawSection[] = [];
   const noHeadings = detectedHeadingCount === 0;
 
-  for (const section of rawSections) {
+  for (const section of collapsedSections) {
     const chunks = splitLargeSection(section, maxChapterChars, targetChunkChars, noHeadings);
     finalSections.push(...chunks);
   }

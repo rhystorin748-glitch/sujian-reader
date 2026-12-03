@@ -29,7 +29,17 @@ const SIG_CENTRAL_DIR = 0x02014b50;
 const SIG_LOCAL_FILE = 0x04034b50;
 
 function normalizeZipPath(path: string): string {
-  return path.replace(/\\/g, '/').replace(/^\/+/, '');
+  const parts = path.replace(/\\/g, '/').split('/');
+  const resolved: string[] = [];
+  for (const part of parts) {
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      resolved.pop();
+    } else {
+      resolved.push(part);
+    }
+  }
+  return resolved.join('/');
 }
 
 function decodeFileName(bytes: Uint8Array, isUtf8: boolean): string {
@@ -230,6 +240,10 @@ export class ZipArchive {
 
     const compressed = this.bytes.subarray(dataStart, dataEnd);
 
+    if (entry.uncompressedSize === 0 && entry.compressedSize === 0) {
+      return new Uint8Array(0);
+    }
+
     if (entry.compressionMethod === 0) {
       return compressed.slice();
     }
@@ -252,13 +266,26 @@ export class ZipArchive {
 
 function findEocdOffset(bytes: Uint8Array, view: DataView): number {
   const minOffset = Math.max(0, bytes.byteLength - 22 - 65535);
+  let fallbackOffset = -1;
+
   for (let i = bytes.byteLength - 22; i >= minOffset; i--) {
     if (view.getUint32(i, true) === SIG_EOCD) {
       const commentLen = view.getUint16(i + 20, true);
       if (i + 22 + commentLen === bytes.byteLength) {
         return i;
       }
+      // 宽松兜底：部分真实 EPUB 末尾带冗余空字节或尾注
+      if (fallbackOffset < 0) {
+        const cdSize = view.getUint32(i + 12, true);
+        const cdOffset = view.getUint32(i + 16, true);
+        if (
+          cdOffset + cdSize <= i &&
+          (cdSize === 0 || (cdOffset + 4 <= bytes.byteLength && view.getUint32(cdOffset, true) === SIG_CENTRAL_DIR))
+        ) {
+          fallbackOffset = i;
+        }
+      }
     }
   }
-  return -1;
+  return fallbackOffset;
 }

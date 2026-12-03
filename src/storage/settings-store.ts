@@ -92,10 +92,20 @@ export function saveSettings(patch: Partial<ReaderSettings>): ReaderSettings {
   return next;
 }
 
+const THEME_META_COLORS: Record<ReaderTheme, string> = {
+  light: '#f7f5f0',
+  sepia: '#f3ebd8',
+  dark: '#15181e',
+};
+
 export function applySettingsToDocument(settings: ReaderSettings): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   root.dataset.theme = settings.theme;
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) {
+    themeMeta.setAttribute('content', THEME_META_COLORS[settings.theme]);
+  }
   root.style.setProperty('--reader-font-size', `${settings.fontSize}px`);
   root.style.setProperty('--reader-line-height', String(settings.lineHeight));
   root.style.setProperty('--reader-content-width', `${settings.contentWidth}px`);
