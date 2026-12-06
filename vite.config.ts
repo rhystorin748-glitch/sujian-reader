@@ -4,6 +4,7 @@ import {
   buildServiceWorkerSource,
   computeContentVersion,
   STATIC_PWA_ASSETS,
+  SW_TEMPLATE_VERSION,
 } from './src/pwa/sw-source.js';
 
 function pwaPrecachePlugin(): Plugin {
@@ -28,7 +29,7 @@ function pwaPrecachePlugin(): Plugin {
       }
 
       const precacheUrls = [...STATIC_PWA_ASSETS, ...bundleFiles];
-      const version = computeContentVersion(hashInputs);
+      const version = computeContentVersion([SW_TEMPLATE_VERSION, ...hashInputs]);
       const source = buildServiceWorkerSource(version, precacheUrls);
 
       this.emitFile({

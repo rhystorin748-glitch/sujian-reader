@@ -31,6 +31,9 @@ describe('PWA service worker generator', () => {
     expect(sw).toContain('./icons/icon-512.png');
     expect(sw).toContain('./assets/index-hash.js');
     expect(sw).toContain('./assets/index-hash.css');
+    // 必须忽略 Vary: Origin 并清除缓存响应中的 Vary 头，避免 module/crossorigin 请求离线漏命中
+    expect(sw).toContain('ignoreVary: true');
+    expect(sw).toContain("headers.delete('vary')");
 
     // 验证生成的 SW 为合法 JavaScript 语法
     expect(() => new Function(sw)).not.toThrow();

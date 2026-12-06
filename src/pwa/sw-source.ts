@@ -1,3 +1,5 @@
+export const SW_TEMPLATE_VERSION = 'sw-v2-ignore-vary';
+
 export const STATIC_PWA_ASSETS: readonly string[] = [
   './',
   './index.html',
@@ -35,6 +37,32 @@ const CACHE_PREFIX = 'sujian-reader-';
 const CACHE_VERSION = ${JSON.stringify(cacheVersion)};
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 const PRECACHE_URLS = ${JSON.stringify(uniqueUrls, null, 2)};
+const CACHE_MATCH_OPTS = { ignoreVary: true };
+
+async function stripVaryHeader(response) {
+  const headers = new Headers(response.headers);
+  headers.delete('vary');
+  const body = await response.arrayBuffer();
+  return new Response(body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+async function putCleanResponse(cache, key, response) {
+  if (!response || !response.ok) return;
+  const clean = await stripVaryHeader(response.clone());
+  await cache.put(key, clean);
+}
+
+async function matchFromCache(cache, request, url) {
+  return (
+    (await cache.match(request, CACHE_MATCH_OPTS)) ||
+    (await cache.match(url.href, CACHE_MATCH_OPTS)) ||
+    (await cache.match(url.pathname, CACHE_MATCH_OPTS))
+  );
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -42,9 +70,15 @@ self.addEventListener('install', (event) => {
       .open(CACHE_NAME)
       .then((cache) =>
         Promise.all(
-          PRECACHE_URLS.map((url) =>
-            cache.add(new Request(url, { cache: 'reload' })).catch(() => undefined),
-          ),
+          PRECACHE_URLS.map(async (relUrl) => {
+            try {
+              const absUrl = new URL(relUrl, self.registration.scope).href;
+              const resp = await fetch(new Request(absUrl, { cache: 'reload' }));
+              await putCleanResponse(cache, absUrl, resp);
+            } catch {
+              // 忽略单个可选资源失败，确保核心资源正常缓存
+            }
+          }),
         ),
       )
       .then(() => self.skipWaiting()),
@@ -79,23 +113,27 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // 页面导航：网络优先，离线时回退到缓存的 index.html
+  // 页面导航：网络优先（仅 2xx 才采用），离线或本地服务关闭时立即回退缓存
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
-        .then((response) => {
+        .then(async (response) => {
           if (response && response.ok) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
+            const cache = await caches.open(CACHE_NAME);
+            const indexUrl = new URL('./index.html', self.registration.scope).href;
+            await putCleanResponse(cache, indexUrl, response);
+            return response;
           }
-          return response;
+          throw new Error('non-ok navigate response');
         })
         .catch(async () => {
           const cache = await caches.open(CACHE_NAME);
+          const indexUrl = new URL('./index.html', self.registration.scope).href;
+          const rootUrl = new URL('./', self.registration.scope).href;
           return (
-            (await cache.match('./index.html')) ||
-            (await cache.match('./')) ||
-            new Response('离线缓存尚未就绪，请联网刷新一次后即可离线使用。', {
+            (await cache.match(indexUrl, CACHE_MATCH_OPTS)) ||
+            (await cache.match(rootUrl, CACHE_MATCH_OPTS)) ||
+            new Response('离线缓存尚未就绪，请启动本地服务后刷新一次即可离线使用。', {
               status: 503,
               headers: { 'Content-Type': 'text/plain; charset=utf-8' },
             })
@@ -105,7 +143,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 带哈希构建产物与图标：缓存优先
+  // 带哈希构建产物与图标：缓存优先（忽略 Vary: Origin 避免 module/crossorigin 漏命中）
   const isImmutableAsset =
     url.pathname.includes('/assets/') ||
     url.pathname.includes('/icons/') ||
@@ -114,11 +152,11 @@ self.addEventListener('fetch', (event) => {
   if (isImmutableAsset) {
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
-        const cached = await cache.match(request);
+        const cached = await matchFromCache(cache, request, url);
         if (cached) return cached;
         const response = await fetch(request);
         if (response && response.ok) {
-          cache.put(request, response.clone());
+          await putCleanResponse(cache, url.href, response);
         }
         return response;
       }),
@@ -129,13 +167,14 @@ self.addEventListener('fetch', (event) => {
   // 其余同源静态请求：Stale-While-Revalidate
   event.respondWith(
     caches.open(CACHE_NAME).then(async (cache) => {
-      const cached = await cache.match(request);
+      const cached = await matchFromCache(cache, request, url);
       const networkPromise = fetch(request)
-        .then((response) => {
+        .then(async (response) => {
           if (response && response.ok) {
-            cache.put(request, response.clone());
+            await putCleanResponse(cache, url.href, response);
+            return response;
           }
-          return response;
+          return cached || response;
         })
         .catch(() => cached);
       return cached || networkPromise;
