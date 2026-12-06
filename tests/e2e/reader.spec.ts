@@ -409,7 +409,8 @@ test.describe('本地 Web 电子书阅读器端到端验收', () => {
 
     await page.goto('/');
 
-    // 1. 校验 PWA manifest 与全部声明图标可正常访问
+    // 1. 校验 PWA manifest 与全部声明图标可正常访问，且未触发安装事件时安装按钮处于隐藏状态
+    await expect(page.getByTestId('bookshelf-install-pwa-btn')).toBeHidden();
     const manifestHref = await page.locator('link[rel="manifest"]').getAttribute('href');
     expect(manifestHref).toBe('./manifest.webmanifest');
 

@@ -58,6 +58,10 @@ input:focus-visible {
   border: 0;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;

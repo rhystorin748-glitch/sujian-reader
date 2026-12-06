@@ -21,7 +21,9 @@ export function isStandalonePwa(): boolean {
   if (typeof window === 'undefined') return false;
   const mediaStandalone =
     typeof window.matchMedia === 'function' &&
-    window.matchMedia('(display-mode: standalone)').matches;
+    (window.matchMedia('(display-mode: standalone)').matches ||
+      window.matchMedia('(display-mode: window-controls-overlay)').matches ||
+      window.matchMedia('(display-mode: minimal-ui)').matches);
   const iosStandalone = Boolean((navigator as { standalone?: boolean }).standalone);
   return mediaStandalone || iosStandalone;
 }
@@ -67,6 +69,13 @@ export function initPwa(): void {
     deferredInstallPrompt = null;
     notifyListeners();
   });
+
+  if (typeof window.matchMedia === 'function') {
+    const mq = window.matchMedia('(display-mode: standalone)');
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', notifyListeners);
+    }
+  }
 
   // 仅在非开发服务器环境下注册 Service Worker，避免干扰本地 HMR 热更新
   const isDev = Boolean(
