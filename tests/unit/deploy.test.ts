@@ -34,8 +34,14 @@ describe('static hosting & GitHub Pages deployment configuration', () => {
     }
   });
 
-  it('includes project README with setup, testing, and deployment guidance', () => {
+  it('includes project README with user guide, comic support, setup, testing, and deployment guidance', () => {
     expect(readmeMd).toContain('素笺');
+    expect(readmeMd).toContain('快速开始');
+    expect(readmeMd).toContain('使用教程');
+    expect(readmeMd).toContain('.cbz');
+    expect(readmeMd).toContain('条漫滚动');
+    expect(readmeMd).toContain('单页翻页');
+    expect(readmeMd).toContain('npm run serve');
     expect(readmeMd).toContain('npm run dev');
     expect(readmeMd).toContain('npm run test:all');
     expect(readmeMd).toContain('deploy-pages.yml');
