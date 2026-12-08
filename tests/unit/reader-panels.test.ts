@@ -58,6 +58,16 @@ describe('ReaderPanels', () => {
     (host.querySelector('[data-testid="theme-dark"]') as HTMLButtonElement).click();
     expect(onUpdateSettings).toHaveBeenCalledWith({ theme: 'dark' });
 
+    panels.openSettings({ ...DEFAULT_READER_SETTINGS }, { isComic: true });
+    expect(panels.getActivePanel()).toBe('settings');
+    expect(host.querySelector('[data-testid="font-size-range"]')).toBeNull();
+    (host.querySelector('[data-testid="comic-mode-single"]') as HTMLButtonElement).click();
+    expect(onUpdateSettings).toHaveBeenCalledWith({ comicMode: 'single' });
+    (host.querySelector('[data-testid="comic-dir-rtl"]') as HTMLButtonElement).click();
+    expect(onUpdateSettings).toHaveBeenCalledWith({ comicDirection: 'rtl' });
+    (host.querySelector('[data-testid="comic-fit-contain"]') as HTMLButtonElement).click();
+    expect(onUpdateSettings).toHaveBeenCalledWith({ comicFit: 'contain' });
+
     panels.close();
     expect(panels.getActivePanel()).toBeNull();
   });

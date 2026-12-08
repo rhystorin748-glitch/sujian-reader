@@ -414,3 +414,36 @@ export function encodeUtf16BeWithBom(text: string): ArrayBuffer {
   }
   return bytes.buffer;
 }
+
+/** 构造平铺单卷漫画（含自然排序乱序文件名、__MACOSX 与隐藏文件） */
+export async function buildFlatComicSample(): Promise<ArrayBuffer> {
+  return buildZip([
+    { name: '__MACOSX/._01.png', content: TINY_PNG_BYTES, compress: false },
+    { name: '.DS_Store', content: 'junk', compress: false },
+    { name: 'page10.png', content: TINY_PNG_BYTES, compress: false },
+    { name: 'page2.png', content: TINY_PNG_BYTES, compress: false },
+    { name: 'page1.png', content: TINY_PNG_BYTES, compress: false },
+    { name: 'readme.txt', content: 'ignore me', compress: true },
+  ]);
+}
+
+/** 构造带公共根目录、多话子目录与 ComicInfo.xml 的漫画 CBZ */
+export async function buildMultiChapterComicSample(): Promise<ArrayBuffer> {
+  const comicInfoXml = `<?xml version="1.0" encoding="utf-8"?>
+<ComicInfo>
+  <Series>风之旅人</Series>
+  <Title>初遇荒漠</Title>
+  <Writer>星海画室</Writer>
+</ComicInfo>`;
+
+  return buildZip([
+    { name: '风之旅人/ComicInfo.xml', content: comicInfoXml, compress: true },
+    { name: '风之旅人/第10话/02.png', content: TINY_PNG_BYTES, compress: false },
+    { name: '风之旅人/第10话/01.png', content: TINY_PNG_BYTES, compress: false },
+    { name: '风之旅人/第2话/03.png', content: TINY_PNG_BYTES, compress: false },
+    { name: '风之旅人/第2话/01.png', content: TINY_PNG_BYTES, compress: false },
+    { name: '风之旅人/第2话/02.png', content: TINY_PNG_BYTES, compress: false },
+    { name: '风之旅人/第1话/02.png', content: TINY_PNG_BYTES, compress: false },
+    { name: '风之旅人/第1话/01.png', content: TINY_PNG_BYTES, compress: false },
+  ]);
+}

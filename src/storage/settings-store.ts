@@ -1,4 +1,7 @@
 import type {
+  ComicDirection,
+  ComicFitMode,
+  ComicReadingMode,
   ReaderFontFamily,
   ReaderSettings,
   ReaderTheme,
@@ -14,11 +17,17 @@ export const DEFAULT_READER_SETTINGS: Readonly<ReaderSettings> = {
   lineHeight: 1.8,
   contentWidth: 760,
   fontFamily: 'system',
+  comicMode: 'strip',
+  comicDirection: 'ltr',
+  comicFit: 'width',
 };
 
 const VALID_THEMES = new Set<ReaderTheme>(['light', 'sepia', 'dark']);
 const VALID_MODES = new Set<ReadingMode>(['scroll', 'paginated']);
 const VALID_FONTS = new Set<ReaderFontFamily>(['system', 'serif', 'sans']);
+const VALID_COMIC_MODES = new Set<ComicReadingMode>(['strip', 'single']);
+const VALID_COMIC_DIRECTIONS = new Set<ComicDirection>(['ltr', 'rtl']);
+const VALID_COMIC_FITS = new Set<ComicFitMode>(['width', 'contain']);
 
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
@@ -51,6 +60,18 @@ export function sanitizeSettings(input: unknown): ReaderSettings {
     clampNumber(raw.contentWidth, 560, 1000, DEFAULT_READER_SETTINGS.contentWidth),
   );
 
+  const comicMode = VALID_COMIC_MODES.has(raw.comicMode as ComicReadingMode)
+    ? (raw.comicMode as ComicReadingMode)
+    : DEFAULT_READER_SETTINGS.comicMode;
+
+  const comicDirection = VALID_COMIC_DIRECTIONS.has(raw.comicDirection as ComicDirection)
+    ? (raw.comicDirection as ComicDirection)
+    : DEFAULT_READER_SETTINGS.comicDirection;
+
+  const comicFit = VALID_COMIC_FITS.has(raw.comicFit as ComicFitMode)
+    ? (raw.comicFit as ComicFitMode)
+    : DEFAULT_READER_SETTINGS.comicFit;
+
   return {
     theme,
     mode,
@@ -58,6 +79,9 @@ export function sanitizeSettings(input: unknown): ReaderSettings {
     lineHeight,
     contentWidth,
     fontFamily,
+    comicMode,
+    comicDirection,
+    comicFit,
   };
 }
 

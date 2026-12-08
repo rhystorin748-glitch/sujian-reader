@@ -1,5 +1,8 @@
-export type BookFormat = 'epub' | 'txt';
+export type BookFormat = 'epub' | 'txt' | 'cbz';
 export type ReadingMode = 'scroll' | 'paginated';
+export type ComicReadingMode = 'strip' | 'single';
+export type ComicDirection = 'ltr' | 'rtl';
+export type ComicFitMode = 'width' | 'contain';
 export type ReaderTheme = 'light' | 'sepia' | 'dark';
 export type ReaderFontFamily = 'system' | 'serif' | 'sans';
 
@@ -51,6 +54,33 @@ export interface ParsedBook {
   cleanup: () => void;
 }
 
+/** 漫画单页结构（按需解压与释放 Blob URL） */
+export interface ComicPage {
+  index: number;
+  name: string;
+  mimeType: string;
+  loadUrl: () => Promise<string>;
+  releaseUrl: () => void;
+}
+
+/** 漫画分话/分卷结构 */
+export interface ComicChapter {
+  index: number;
+  id: string;
+  title: string;
+  pages: ComicPage[];
+}
+
+export interface ParsedComic {
+  title: string;
+  author: string;
+  coverDataUrl?: string;
+  chapters: ComicChapter[];
+  toc: TocItem[];
+  totalPages: number;
+  cleanup: () => void;
+}
+
 /** 阅读进度（存于 IndexedDB progress 表） */
 export interface ReadingProgress {
   bookId: string;
@@ -79,6 +109,9 @@ export interface ReaderSettings {
   lineHeight: number;
   contentWidth: number;
   fontFamily: ReaderFontFamily;
+  comicMode: ComicReadingMode;
+  comicDirection: ComicDirection;
+  comicFit: ComicFitMode;
 }
 
 export interface BackupProgressRecord {

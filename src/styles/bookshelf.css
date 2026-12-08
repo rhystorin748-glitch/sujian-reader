@@ -62,9 +62,52 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
   margin-bottom: 20px;
   font-size: 13px;
   color: var(--text-secondary);
+}
+
+.bookshelf-meta-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.bookshelf-filter-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface-muted);
+  border: 1px solid var(--border-subtle);
+}
+
+.bookshelf-filter-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: calc(var(--radius-sm) - 2px);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.bookshelf-filter-btn:hover {
+  color: var(--text-primary);
+}
+
+.bookshelf-filter-btn.is-active {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.bookshelf-summary {
+  color: var(--text-tertiary);
 }
 
 .book-grid {
@@ -118,6 +161,10 @@
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
+}
+
+.book-format-badge.is-comic {
+  background-color: rgba(180, 83, 9, 0.88);
 }
 
 .book-delete-btn {

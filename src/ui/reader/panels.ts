@@ -1,5 +1,8 @@
 import type {
   Bookmark,
+  ComicDirection,
+  ComicFitMode,
+  ComicReadingMode,
   ReaderFontFamily,
   ReaderSettings,
   ReaderTheme,
@@ -32,6 +35,7 @@ export class ReaderPanels {
   private readonly callbacks: PanelsCallbacks;
 
   private activePanel: ActivePanel = null;
+  private isComicSettings = false;
 
   constructor(host: HTMLElement, callbacks: PanelsCallbacks) {
     this.callbacks = callbacks;
@@ -208,18 +212,99 @@ export class ReaderPanels {
     this.show();
   }
 
-  openSettings(settings: ReaderSettings): void {
+  openSettings(settings: ReaderSettings, options?: { isComic?: boolean }): void {
     this.activePanel = 'settings';
-    this.titleEl.textContent = '排版与护眼';
-    this.drawer.setAttribute('aria-label', '排版与护眼设置');
-    this.renderSettingsContent(settings);
+    this.isComicSettings = Boolean(options?.isComic);
+    this.titleEl.textContent = this.isComicSettings ? '漫画阅读设置' : '排版与护眼';
+    this.drawer.setAttribute('aria-label', this.isComicSettings ? '漫画阅读设置' : '排版与护眼设置');
+    if (this.isComicSettings) {
+      this.renderComicSettingsContent(settings);
+    } else {
+      this.renderSettingsContent(settings);
+    }
     this.show();
   }
 
-  refreshSettingsIfOpen(settings: ReaderSettings): void {
+  refreshSettingsIfOpen(settings: ReaderSettings, options?: { isComic?: boolean }): void {
     if (this.activePanel === 'settings') {
-      this.renderSettingsContent(settings);
+      const isComic = options?.isComic ?? this.isComicSettings;
+      this.isComicSettings = isComic;
+      if (isComic) {
+        this.renderComicSettingsContent(settings);
+      } else {
+        this.renderSettingsContent(settings);
+      }
     }
+  }
+
+  private renderThemeGroup(settings: ReaderSettings, label: string): HTMLDivElement {
+    const themeGroup = document.createElement('div');
+    themeGroup.className = 'settings-group';
+    themeGroup.innerHTML = `<div class="settings-label"><span>${label}</span></div>`;
+    const themeControl = document.createElement('div');
+    themeControl.className = 'segmented-control';
+    const themeOptions: { value: ReaderTheme; label: string; swatch: string }[] = [
+      { value: 'light', label: '白纸', swatch: 'is-light' },
+      { value: 'sepia', label: '米黄', swatch: 'is-sepia' },
+      { value: 'dark', label: '夜间', swatch: 'is-dark' },
+    ];
+    for (const opt of themeOptions) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `segmented-btn${settings.theme === opt.value ? ' is-active' : ''}`;
+      btn.dataset.testid = `theme-${opt.value}`;
+      btn.innerHTML = `<span class="theme-swatch ${opt.swatch}" aria-hidden="true"></span><span>${opt.label}</span>`;
+      btn.addEventListener('click', () => this.callbacks.onUpdateSettings({ theme: opt.value }));
+      themeControl.appendChild(btn);
+    }
+    themeGroup.appendChild(themeControl);
+    return themeGroup;
+  }
+
+  private renderComicSettingsContent(settings: ReaderSettings): void {
+    this.bodyEl.innerHTML = '';
+
+    // 1. 漫画阅读模式
+    this.bodyEl.appendChild(
+      this.buildSegmentedGroup<ComicReadingMode>(
+        '阅读模式',
+        [
+          { value: 'strip', label: '条漫滚动', testId: 'comic-mode-strip' },
+          { value: 'single', label: '单页翻页', testId: 'comic-mode-single' },
+        ],
+        settings.comicMode,
+        (comicMode) => this.callbacks.onUpdateSettings({ comicMode }),
+      ),
+    );
+
+    // 2. 翻页方向（单页模式）
+    this.bodyEl.appendChild(
+      this.buildSegmentedGroup<ComicDirection>(
+        '翻页方向（单页）',
+        [
+          { value: 'ltr', label: '从左到右', testId: 'comic-dir-ltr' },
+          { value: 'rtl', label: '日漫从右到左', testId: 'comic-dir-rtl' },
+        ],
+        settings.comicDirection,
+        (comicDirection) => this.callbacks.onUpdateSettings({ comicDirection }),
+      ),
+    );
+
+    // 3. 画面适配
+    this.bodyEl.appendChild(
+      this.buildSegmentedGroup<ComicFitMode>(
+        '画面适配',
+        [
+          { value: 'width', label: '适应宽度', testId: 'comic-fit-width' },
+          { value: 'contain', label: '适应屏幕', testId: 'comic-fit-contain' },
+        ],
+        settings.comicFit,
+        (comicFit) => this.callbacks.onUpdateSettings({ comicFit }),
+      ),
+    );
+
+    // 4. 背景主题
+    this.bodyEl.appendChild(this.renderThemeGroup(settings, '背景主题'));
   }
 
   private renderSettingsContent(settings: ReaderSettings): void {
@@ -239,27 +324,7 @@ export class ReaderPanels {
     );
 
     // 2. 阅读主题
-    const themeGroup = document.createElement('div');
-    themeGroup.className = 'settings-group';
-    themeGroup.innerHTML = `<div class="settings-label"><span>阅读主题</span></div>`;
-    const themeControl = document.createElement('div');
-    themeControl.className = 'segmented-control';
-    const themeOptions: { value: ReaderTheme; label: string; swatch: string }[] = [
-      { value: 'light', label: '白纸', swatch: 'is-light' },
-      { value: 'sepia', label: '米黄', swatch: 'is-sepia' },
-      { value: 'dark', label: '夜间', swatch: 'is-dark' },
-    ];
-    for (const opt of themeOptions) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `segmented-btn${settings.theme === opt.value ? ' is-active' : ''}`;
-      btn.dataset.testid = `theme-${opt.value}`;
-      btn.innerHTML = `<span class="theme-swatch ${opt.swatch}" aria-hidden="true"></span><span>${opt.label}</span>`;
-      btn.addEventListener('click', () => this.callbacks.onUpdateSettings({ theme: opt.value }));
-      themeControl.appendChild(btn);
-    }
-    themeGroup.appendChild(themeControl);
-    this.bodyEl.appendChild(themeGroup);
+    this.bodyEl.appendChild(this.renderThemeGroup(settings, '阅读主题'));
 
     // 3. 字体切换
     this.bodyEl.appendChild(

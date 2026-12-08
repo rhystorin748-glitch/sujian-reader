@@ -138,6 +138,9 @@ describe('localStorage settings-store', () => {
         lineHeight: 0.5,
         contentWidth: 200,
         fontFamily: 'serif',
+        comicMode: 'invalid-comic-mode',
+        comicDirection: 'rtl',
+        comicFit: 'contain',
       }),
     );
 
@@ -149,6 +152,9 @@ describe('localStorage settings-store', () => {
       lineHeight: 1.4,
       contentWidth: 560,
       fontFamily: 'serif',
+      comicMode: 'strip',
+      comicDirection: 'rtl',
+      comicFit: 'contain',
     });
   });
 

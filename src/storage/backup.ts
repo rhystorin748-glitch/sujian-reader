@@ -39,7 +39,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isValidFormat(value: unknown): value is BookFormat {
-  return value === 'epub' || value === 'txt';
+  return value === 'epub' || value === 'txt' || value === 'cbz';
 }
 
 function safeNonNegativeInt(value: unknown, fallback = 0): number {

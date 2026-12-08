@@ -21,10 +21,26 @@ function formatProgressText(percent: number): string {
   return `已读 ${percent.toFixed(1)}%`;
 }
 
+type BookshelfFilter = 'all' | 'ebook' | 'comic';
+
+const FILTER_OPTIONS: { value: BookshelfFilter; label: string; testId: string }[] = [
+  { value: 'all', label: '全部', testId: 'bookshelf-filter-all' },
+  { value: 'ebook', label: '电子书', testId: 'bookshelf-filter-ebook' },
+  { value: 'comic', label: '漫画', testId: 'bookshelf-filter-comic' },
+];
+
+function matchesBookshelfFilter(book: BookMeta, filter: BookshelfFilter): boolean {
+  if (filter === 'comic') return book.format === 'cbz';
+  if (filter === 'ebook') return book.format !== 'cbz';
+  return true;
+}
+
 export function mountBookshelfView(container: HTMLElement): () => void {
   let disposed = false;
   let importing = false;
   let dragDepth = 0;
+  let activeFilter: BookshelfFilter = 'all';
+  let cachedBooks: BookMeta[] = [];
 
   container.innerHTML = '';
 
@@ -34,7 +50,7 @@ export function mountBookshelfView(container: HTMLElement): () => void {
   // Hidden file input
   const fileInput = document.createElement('input');
   fileInput.type = 'file';
-  fileInput.accept = '.epub,.txt';
+  fileInput.accept = '.epub,.txt,.cbz,.zip';
   fileInput.multiple = true;
   fileInput.className = 'sr-only';
   fileInput.dataset.testid = 'book-file-input';
@@ -103,8 +119,8 @@ export function mountBookshelfView(container: HTMLElement): () => void {
   dropOverlay.className = 'drop-overlay';
   dropOverlay.innerHTML = `
     <div class="drop-overlay-card">
-      <p class="drop-overlay-title">松开鼠标导入电子书</p>
-      <p class="drop-overlay-sub">支持同时拖入多个 .epub 或 .txt 文件</p>
+      <p class="drop-overlay-title">松开鼠标导入书籍或漫画</p>
+      <p class="drop-overlay-sub">支持同时拖入多个 .epub、.txt、.cbz 或 .zip 文件</p>
     </div>
   `;
 
@@ -127,12 +143,12 @@ export function mountBookshelfView(container: HTMLElement): () => void {
           </svg>
         </div>
         <h2 class="empty-shelf-title">书架还是空的</h2>
-        <p class="empty-shelf-desc">将本地 .epub 或 .txt 电子书拖拽到此处，或点击下方按钮导入。<br/>所有书籍、进度与书签均保存在当前浏览器本地。</p>
+        <p class="empty-shelf-desc">将本地 .epub、.txt 电子书或 .cbz、.zip 漫画拖拽到此处，或点击下方按钮导入。<br/>所有文件、进度与书签均保存在当前浏览器本地。</p>
       `;
       const cta = document.createElement('button');
       cta.type = 'button';
       cta.className = 'btn btn-primary';
-      cta.textContent = '选择本地电子书';
+      cta.textContent = '选择本地电子书 / 漫画';
       cta.dataset.testid = 'empty-import-btn';
       cta.addEventListener('click', () => fileInput.click());
       empty.appendChild(cta);
@@ -140,19 +156,71 @@ export function mountBookshelfView(container: HTMLElement): () => void {
       return;
     }
 
+    const filteredBooks = books.filter((b) => matchesBookshelfFilter(b, activeFilter));
+    const comicCount = books.filter((b) => b.format === 'cbz').length;
+    const ebookCount = books.length - comicCount;
+
     const metaBar = document.createElement('div');
     metaBar.className = 'bookshelf-meta-bar';
-    metaBar.innerHTML = `
-      <span>共 <strong>${books.length}</strong> 本书 · 按最近阅读排序</span>
-      <span>支持拖拽 .epub / .txt 文件快速导入</span>
-    `;
+
+    const metaLeft = document.createElement('div');
+    metaLeft.className = 'bookshelf-meta-left';
+
+    const filterGroup = document.createElement('div');
+    filterGroup.className = 'bookshelf-filter-group';
+    filterGroup.setAttribute('role', 'tablist');
+    filterGroup.setAttribute('aria-label', '按类型筛选书架');
+
+    for (const opt of FILTER_OPTIONS) {
+      const count =
+        opt.value === 'all' ? books.length : opt.value === 'comic' ? comicCount : ebookCount;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `bookshelf-filter-btn${activeFilter === opt.value ? ' is-active' : ''}`;
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', String(activeFilter === opt.value));
+      btn.dataset.testid = opt.testId;
+      btn.textContent = `${opt.label} (${count})`;
+      btn.addEventListener('click', () => {
+        if (activeFilter === opt.value) return;
+        activeFilter = opt.value;
+        renderBooks(cachedBooks);
+      });
+      filterGroup.appendChild(btn);
+    }
+
+    const summarySpan = document.createElement('span');
+    summarySpan.className = 'bookshelf-summary';
+    summarySpan.innerHTML = `按最近阅读排序`;
+
+    metaLeft.append(filterGroup, summarySpan);
+
+    const hintSpan = document.createElement('span');
+    hintSpan.className = 'bookshelf-hint';
+    hintSpan.textContent = '支持拖拽 .epub / .txt / .cbz / .zip 快速导入';
+
+    metaBar.append(metaLeft, hintSpan);
     main.appendChild(metaBar);
+
+    if (filteredBooks.length === 0) {
+      const emptyFiltered = document.createElement('section');
+      emptyFiltered.className = 'empty-shelf empty-shelf-filtered';
+      emptyFiltered.dataset.testid = 'empty-filtered-bookshelf';
+      const targetLabel = activeFilter === 'comic' ? '漫画' : '电子书';
+      const extHint = activeFilter === 'comic' ? '.cbz / .zip' : '.epub / .txt';
+      emptyFiltered.innerHTML = `
+        <h2 class="empty-shelf-title">当前分类暂无${targetLabel}</h2>
+        <p class="empty-shelf-desc">拖入 ${extHint} 文件，或点击右上角“导入书籍”按钮添加。</p>
+      `;
+      main.appendChild(emptyFiltered);
+      return;
+    }
 
     const grid = document.createElement('div');
     grid.className = 'book-grid';
     grid.dataset.testid = 'book-grid';
 
-    for (const book of books) {
+    for (const book of filteredBooks) {
       const card = document.createElement('article');
       card.className = 'book-card';
       card.dataset.testid = 'book-card';
@@ -171,7 +239,7 @@ export function mountBookshelfView(container: HTMLElement): () => void {
       img.loading = 'lazy';
 
       const badge = document.createElement('span');
-      badge.className = 'book-format-badge';
+      badge.className = `book-format-badge${book.format === 'cbz' ? ' is-comic' : ''}`;
       badge.textContent = book.format.toUpperCase();
 
       const deleteBtn = document.createElement('button');
@@ -258,6 +326,7 @@ export function mountBookshelfView(container: HTMLElement): () => void {
   const refreshBooks = async () => {
     try {
       const books = await listBooks();
+      cachedBooks = books;
       renderBooks(books);
     } catch (err) {
       showToast(err instanceof Error ? err.message : '读取书架失败', 'error');

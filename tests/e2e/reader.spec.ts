@@ -4,6 +4,8 @@ import {
   buildDrmEpubSample,
   buildEpub2Sample,
   buildEpub3Sample,
+  buildFlatComicSample,
+  buildMultiChapterComicSample,
 } from '../fixtures/book-builders.js';
 
 type FilePayload = Parameters<ReturnType<typeof test.info>['attach']>[1];
@@ -473,5 +475,109 @@ test.describe('本地 Web 电子书阅读器端到端验收', () => {
     await expect(page.getByTestId('reader-article')).toContainText('这是跨章脚注正文内容');
     await page.locator('.reader-article a[data-epub-href="1#after-self-close"]').click();
     await expect(page.getByTestId('reader-chapter-title')).toHaveText('第一章 自闭合与插图');
+  });
+
+  test('漫画导入与阅读全链路：CBZ/ZIP 导入、书架筛选、条漫与单页 RTL 翻页、目录跳话、书签与刷新恢复', async ({
+    page,
+  }) => {
+    const multiComicBuf = toUploadBuffer(await buildMultiChapterComicSample());
+    const flatComicBuf = toUploadBuffer(await buildFlatComicSample());
+    const txtBuf = makeLongTxtBuffer();
+
+    await page.goto('/');
+    await page.getByTestId('book-file-input').setInputFiles([
+      {
+        name: 'wind-journey.cbz',
+        mimeType: 'application/vnd.comicbook+zip',
+        buffer: multiComicBuf,
+      },
+      {
+        name: '短篇合集.zip',
+        mimeType: 'application/zip',
+        buffer: flatComicBuf,
+      },
+      {
+        name: '江南手记.txt',
+        mimeType: 'text/plain',
+        buffer: txtBuf,
+      },
+    ]);
+
+    await expect(page.getByTestId('book-card')).toHaveCount(3);
+
+    // 书架筛选：切换到「漫画」只显示 2 本漫画，切换到「电子书」只显示 1 本电子书
+    await page.getByTestId('bookshelf-filter-comic').click();
+    await expect(page.getByTestId('book-card')).toHaveCount(2);
+    await expect(page.getByTestId('book-grid')).toContainText('风之旅人 · 初遇荒漠');
+    await expect(page.getByTestId('book-grid')).toContainText('短篇合集');
+
+    await page.getByTestId('bookshelf-filter-ebook').click();
+    await expect(page.getByTestId('book-card')).toHaveCount(1);
+    await expect(page.getByTestId('book-grid')).toContainText('江南手记');
+
+    await page.getByTestId('bookshelf-filter-comic').click();
+
+    // 打开多话漫画《风之旅人 · 初遇荒漠》
+    await page.getByTestId('book-card').filter({ hasText: '风之旅人 · 初遇荒漠' }).click();
+    await expect(page.getByTestId('reader-page')).toBeVisible();
+    await expect(page.getByTestId('comic-strip-container')).toBeVisible();
+    await expect(page.getByTestId('reader-chapter-title')).toHaveText('第1话');
+    await expect(page.getByTestId('reader-chapter-progress')).toHaveText('第 1 / 2 页');
+
+    // 验证条漫图片真实加载完成
+    const firstComicImg = page.getByTestId('comic-page-img').first();
+    await expect(firstComicImg).toHaveJSProperty('complete', true);
+    const naturalWidth = await firstComicImg.evaluate((el: HTMLImageElement) => el.naturalWidth);
+    expect(naturalWidth).toBeGreaterThan(0);
+
+    // 通过目录跳转到第2话（共 3 页）
+    await page.getByTestId('reader-toc-btn').click();
+    await page.getByTestId('toc-item').filter({ hasText: '第2话' }).click();
+    await expect(page.getByTestId('reader-chapter-title')).toHaveText('第2话');
+    await expect(page.getByTestId('reader-chapter-progress')).toHaveText('第 1 / 3 页');
+
+    // 打开漫画阅读设置：切换单页模式 + 日漫从右到左（RTL）+ 适应屏幕
+    await page.getByTestId('reader-settings-btn').click();
+    await expect(page.getByTestId('comic-mode-single')).toBeVisible();
+    await page.getByTestId('comic-mode-single').click();
+    await page.getByTestId('comic-dir-rtl').click();
+    await page.getByTestId('comic-fit-contain').click();
+    await page.keyboard.press('Escape');
+
+    await expect(page.getByTestId('comic-single-viewport')).toBeVisible();
+    await expect(page.getByTestId('comic-single-viewport')).toHaveAttribute('data-direction', 'rtl');
+
+    // RTL 模式下：点击左侧热区 / 按左方向键应翻到下一页
+    await page.getByTestId('comic-tap-left').click();
+    await expect(page.getByTestId('reader-chapter-progress')).toHaveText('第 2 / 3 页');
+
+    await page.keyboard.press('ArrowLeft');
+    await expect(page.getByTestId('reader-chapter-progress')).toHaveText('第 3 / 3 页');
+
+    // 点击中间区域切换顶底栏显隐
+    await page.getByTestId('comic-tap-center').click();
+    await expect(page.getByTestId('reader-page')).toHaveClass(/is-chrome-hidden/);
+    await page.getByTestId('comic-tap-center').click();
+    await expect(page.getByTestId('reader-page')).not.toHaveClass(/is-chrome-hidden/);
+
+    // 添加漫画书签
+    await page.getByTestId('reader-quick-bookmark-btn').click();
+    await page.getByTestId('reader-bookmarks-btn').click();
+    await expect(page.getByTestId('bookmark-item')).toHaveCount(1);
+    await expect(page.getByTestId('bookmark-item').first()).toContainText('第 3 页');
+    await page.keyboard.press('Escape');
+
+    // 刷新页面，验证话数、页码、单页 RTL 设置全部恢复
+    await page.waitForTimeout(400);
+    await page.reload();
+    await expect(page.getByTestId('comic-single-viewport')).toBeVisible();
+    await expect(page.getByTestId('reader-chapter-title')).toHaveText('第2话');
+    await expect(page.getByTestId('reader-chapter-progress')).toHaveText('第 3 / 3 页');
+
+    // 返回书架验证进度已记录
+    await page.getByTestId('reader-back-btn').click();
+    await expect(page.getByTestId('book-grid')).toBeVisible();
+    const comicCard = page.getByTestId('book-card').filter({ hasText: '风之旅人 · 初遇荒漠' });
+    await expect(comicCard.getByTestId('book-progress-label')).toContainText('已读');
   });
 });

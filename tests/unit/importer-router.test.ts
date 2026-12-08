@@ -4,7 +4,11 @@ import { importBookFiles } from '../../src/core/importer.js';
 import { listBooks } from '../../src/storage/book-store.js';
 import { closeReaderDb, DB_NAME } from '../../src/storage/db.js';
 import { parseHashRoute } from '../../src/ui/router.js';
-import { buildEpub2Sample } from '../fixtures/book-builders.js';
+import {
+  buildEpub2Sample,
+  buildFlatComicSample,
+  buildMultiChapterComicSample,
+} from '../fixtures/book-builders.js';
 
 describe('importBookFiles', () => {
   beforeEach(async () => {
@@ -20,21 +24,32 @@ describe('importBookFiles', () => {
     await closeReaderDb();
   });
 
-  it('imports valid EPUB & TXT files while isolating failed files in the same batch', async () => {
+  it('imports valid EPUB, TXT, CBZ & ZIP files while isolating failed files in the same batch', async () => {
     const epubBuffer = await buildEpub2Sample();
+    const cbzBuffer = await buildMultiChapterComicSample();
+    const zipComicBuffer = await buildFlatComicSample();
     const epubFile = new File([epubBuffer], 'mountain.epub', { type: 'application/epub+zip' });
     const badFile = new File(['hello'], 'notes.pdf', { type: 'application/pdf' });
     const txtFile = new File(['第一章 序幕\n夜色温柔。'], '夜话.txt', { type: 'text/plain' });
+    const cbzFile = new File([cbzBuffer], 'wind.cbz', { type: 'application/vnd.comicbook+zip' });
+    const zipFile = new File([zipComicBuffer], '短篇漫画.zip', { type: 'application/zip' });
 
-    const result = await importBookFiles([epubFile, badFile, txtFile]);
-    expect(result.imported).toHaveLength(2);
+    const result = await importBookFiles([epubFile, badFile, txtFile, cbzFile, zipFile]);
+    expect(result.imported).toHaveLength(4);
     expect(result.failed).toHaveLength(1);
     expect(result.failed[0]!.fileName).toBe('notes.pdf');
-    expect(result.failed[0]!.reason).toContain('.epub 或 .txt');
+    expect(result.failed[0]!.reason).toContain('.cbz 或 .zip');
 
     const stored = await listBooks();
-    expect(stored).toHaveLength(2);
-    expect(stored.map((b) => b.title).sort()).toEqual(['夜话', '山林旧事']);
+    expect(stored).toHaveLength(4);
+    expect(stored.map((b) => b.title).sort()).toEqual([
+      '夜话',
+      '山林旧事',
+      '短篇漫画',
+      '风之旅人 · 初遇荒漠',
+    ]);
+    const comics = stored.filter((b) => b.format === 'cbz');
+    expect(comics).toHaveLength(2);
   });
 });
 

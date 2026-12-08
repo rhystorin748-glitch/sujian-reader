@@ -10,6 +10,9 @@ describe('project scaffold', () => {
       lineHeight: 1.8,
       contentWidth: 760,
       fontFamily: 'system',
+      comicMode: 'strip',
+      comicDirection: 'ltr',
+      comicFit: 'width',
     };
     expect(sample.theme).toBe('light');
     expect(typeof DecompressionStream).toBe('function');

@@ -1,4 +1,5 @@
-import type { Bookmark, ParsedBook, ReaderSettings } from '../../types/index.js';
+import type { Bookmark, ParsedBook, ParsedComic, ReaderSettings } from '../../types/index.js';
+import { parseComic } from '../../core/comic-parser.js';
 import { parseEpub } from '../../core/epub-parser.js';
 import { calculateBookPercent, clampRatio, isNearBookmarkPosition } from '../../core/progress.js';
 import { parseTxt } from '../../core/txt-parser.js';
@@ -19,6 +20,7 @@ import {
 } from '../../storage/settings-store.js';
 import { showToast } from '../components/toast.js';
 import { navigateToBookshelf } from '../router.js';
+import { ComicEngine } from './comic-engine.js';
 import { PagedEngine } from './paged-engine.js';
 import { ReaderPanels } from './panels.js';
 import { ScrollEngine } from './scroll-engine.js';
@@ -33,6 +35,7 @@ function createBookmarkId(): string {
 export function mountReaderView(container: HTMLElement, bookId: string): () => void {
   let disposed = false;
   let parsedBook: ParsedBook | null = null;
+  let parsedComic: ParsedComic | null = null;
   let chapterCharCounts: number[] = [];
   let settings: ReaderSettings = loadSettings();
   let bookmarks: Bookmark[] = [];
@@ -43,7 +46,16 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
 
   let scrollEngine: ScrollEngine | null = null;
   let pagedEngine: PagedEngine | null = null;
+  let comicEngine: ComicEngine | null = null;
   let saveTimer: number | null = null;
+
+  const isComicMode = (): boolean => parsedComic !== null;
+  const getTotalChapterCount = (): number =>
+    parsedComic ? parsedComic.chapters.length : parsedBook?.chapters.length ?? 0;
+  const getCurrentChapterTitle = (): string =>
+    parsedComic
+      ? parsedComic.chapters[currentChapterIndex]?.title ?? ''
+      : parsedBook?.chapters[currentChapterIndex]?.title ?? '';
 
   applySettingsToDocument(settings);
 
@@ -163,8 +175,7 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
   };
 
   const updateStatusBar = () => {
-    const chapter = parsedBook?.chapters[currentChapterIndex];
-    const chTitle = chapter?.title ?? '';
+    const chTitle = getCurrentChapterTitle();
     chapterTitleEl.textContent = chTitle;
     statusChapterEl.textContent = chTitle;
 
@@ -173,6 +184,19 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
       currentChapterIndex,
       currentChapterRatio,
     );
+
+    if (isComicMode()) {
+      statusSubProgressEl.textContent = comicEngine?.getStatusText() ?? '';
+      statusModeEl.textContent =
+        settings.comicMode === 'single'
+          ? settings.comicDirection === 'rtl'
+            ? '单页 · 从右到左'
+            : '单页 · 从左到右'
+          : '条漫模式';
+      statusTotalPercentEl.textContent = `全本 ${currentBookPercent.toFixed(1)}%`;
+      updateToolbarState();
+      return;
+    }
 
     const engineStatus =
       settings.mode === 'paginated'
@@ -186,7 +210,7 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
   };
 
   const persistProgressNow = () => {
-    if (!parsedBook) return;
+    if (!parsedBook && !parsedComic) return;
     if (saveTimer !== null) {
       window.clearTimeout(saveTimer);
       saveTimer = null;
@@ -216,6 +240,9 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
   };
 
   const getCurrentVisibleExcerpt = (): string => {
+    if (isComicMode() && comicEngine) {
+      return comicEngine.getVisibleExcerpt();
+    }
     if (settings.mode === 'paginated' && pagedEngine) {
       return pagedEngine.getVisibleExcerpt();
     }
@@ -226,21 +253,21 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
   };
 
   const toggleBookmarkAtCurrentPosition = async () => {
-    if (!parsedBook) return;
+    if (!parsedBook && !parsedComic) return;
     const existing = findNearbyBookmark();
     if (existing) {
       await deleteBookmark(existing.id);
       bookmarks = bookmarks.filter((b) => b.id !== existing.id);
       showToast('已移除当前位置书签');
     } else {
-      const chapter = parsedBook.chapters[currentChapterIndex];
+      const chTitle = getCurrentChapterTitle() || `第 ${currentChapterIndex + 1} 章`;
       const newBm: Bookmark = {
         id: createBookmarkId(),
         bookId,
         chapterIndex: currentChapterIndex,
-        chapterTitle: chapter?.title ?? `第 ${currentChapterIndex + 1} 章`,
+        chapterTitle: chTitle,
         chapterRatio: clampRatio(currentChapterRatio),
-        excerpt: getCurrentVisibleExcerpt() || chapter?.title || '（书签位置）',
+        excerpt: getCurrentVisibleExcerpt() || chTitle || '（书签位置）',
         createdAt: Date.now(),
       };
       await addBookmark(newBm);
@@ -259,6 +286,8 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
     scrollEngine = null;
     pagedEngine?.destroy();
     pagedEngine = null;
+    comicEngine?.destroy();
+    comicEngine = null;
   };
 
   const handleInternalLink = (target: string) => {
@@ -272,6 +301,38 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
 
   const mountActiveEngine = () => {
     destroyEngines();
+    if (isComicMode()) {
+      page.classList.remove('is-chrome-hidden');
+      comicEngine = new ComicEngine(stage, {
+        mode: settings.comicMode,
+        direction: settings.comicDirection,
+        fit: settings.comicFit,
+        onRatioChange: (ratio) => {
+          currentChapterRatio = clampRatio(ratio);
+          updateStatusBar();
+          scheduleProgressSave();
+        },
+        onRequestPrevChapter: () => {
+          if (currentChapterIndex > 0) {
+            const targetRatio = settings.comicMode === 'single' ? 1 : 0;
+            void renderChapter(currentChapterIndex - 1, targetRatio);
+          } else {
+            showToast('已经是本漫画第一页');
+          }
+        },
+        onRequestNextChapter: () => {
+          if (currentChapterIndex < getTotalChapterCount() - 1) {
+            void renderChapter(currentChapterIndex + 1, 0);
+          } else {
+            showToast('已经看到本漫画末尾');
+          }
+        },
+        onToggleChrome: () => {
+          page.classList.toggle('is-chrome-hidden');
+        },
+      });
+      return;
+    }
     if (settings.mode === 'paginated') {
       pagedEngine = new PagedEngine(stage, {
         onRatioChange: (ratio) => {
@@ -325,7 +386,28 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
     initialRatio: number,
     anchor?: string,
   ): Promise<void> => {
-    if (!parsedBook || disposed) return;
+    if (disposed) return;
+
+    if (parsedComic) {
+      const safeIdx = Math.max(0, Math.min(parsedComic.chapters.length - 1, chapterIndex));
+      const chapter = parsedComic.chapters[safeIdx]!;
+      currentChapterIndex = safeIdx;
+      currentChapterRatio = clampRatio(initialRatio);
+
+      if (!comicEngine) mountActiveEngine();
+      comicEngine!.renderChapter({
+        chapter,
+        chapterIndex: safeIdx,
+        totalChapters: parsedComic.chapters.length,
+        initialRatio: currentChapterRatio,
+      });
+
+      updateStatusBar();
+      persistProgressNow();
+      return;
+    }
+
+    if (!parsedBook) return;
     const safeIdx = Math.max(0, Math.min(parsedBook.chapters.length - 1, chapterIndex));
     const chapter = parsedBook.chapters[safeIdx]!;
     const token = ++renderToken;
@@ -368,7 +450,9 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
       panels.close();
       updateToolbarState();
       if (bookmark.chapterIndex === currentChapterIndex) {
-        if (settings.mode === 'paginated') {
+        if (isComicMode()) {
+          comicEngine?.goToRatio(bookmark.chapterRatio);
+        } else if (settings.mode === 'paginated') {
           pagedEngine?.goToRatio(bookmark.chapterRatio);
         } else {
           scrollEngine?.goToRatio(bookmark.chapterRatio);
@@ -395,7 +479,20 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
       const savedRatio = currentChapterRatio;
       settings = saveSettings(patch);
       applySettingsToDocument(settings);
-      panels.refreshSettingsIfOpen(settings);
+      panels.refreshSettingsIfOpen(settings, { isComic: isComicMode() });
+
+      if (isComicMode()) {
+        if (patch.comicMode === 'strip') {
+          page.classList.remove('is-chrome-hidden');
+        }
+        comicEngine?.updateSettings({
+          mode: settings.comicMode,
+          direction: settings.comicDirection,
+          fit: settings.comicFit,
+        });
+        updateStatusBar();
+        return;
+      }
 
       if (patch.mode && patch.mode !== prevMode) {
         mountActiveEngine();
@@ -422,11 +519,12 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
   });
 
   tocBtn.addEventListener('click', () => {
-    if (!parsedBook) return;
+    const toc = parsedComic?.toc ?? parsedBook?.toc;
+    if (!toc) return;
     if (panels.getActivePanel() === 'toc') {
       panels.close();
     } else {
-      panels.openToc(parsedBook.toc, currentChapterIndex);
+      panels.openToc(toc, currentChapterIndex);
     }
     updateToolbarState();
   });
@@ -436,7 +534,7 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
   });
 
   bookmarksPanelBtn.addEventListener('click', () => {
-    if (!parsedBook) return;
+    if (!parsedBook && !parsedComic) return;
     if (panels.getActivePanel() === 'bookmarks') {
       panels.close();
     } else {
@@ -449,7 +547,7 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
     if (panels.getActivePanel() === 'settings') {
       panels.close();
     } else {
-      panels.openSettings(settings);
+      panels.openSettings(settings, { isComic: isComicMode() });
     }
     updateToolbarState();
   });
@@ -473,6 +571,23 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
 
     const activeTag = (document.activeElement?.tagName ?? '').toLowerCase();
     if (activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select') {
+      return;
+    }
+
+    if (isComicMode() && comicEngine && settings.comicMode === 'single') {
+      if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        comicEngine.stepVisualRight();
+      } else if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        comicEngine.stepVisualLeft();
+      } else if (event.key === 'PageDown' || event.key === ' ') {
+        event.preventDefault();
+        comicEngine.nextPage();
+      } else if (event.key === 'PageUp') {
+        event.preventDefault();
+        comicEngine.prevPage();
+      }
       return;
     }
 
@@ -519,6 +634,31 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
         return;
       }
 
+      if (meta.format === 'cbz') {
+        const comic = await parseComic(fileRecord.data, fileRecord.fileName);
+        if (disposed) {
+          comic.cleanup();
+          return;
+        }
+
+        parsedComic = comic;
+        chapterCharCounts = comic.chapters.map((c) => Math.max(1, c.pages.length));
+        bookmarks = savedBookmarks;
+        bookTitleEl.textContent = meta.title;
+        document.title = `${meta.title} · 素笺`;
+        page.classList.add('is-comic');
+        settingsBtn.innerHTML = `<span>⚙</span><span class="reader-action-label">阅读</span>`;
+
+        await touchBookLastRead(bookId);
+
+        const startChapter = savedProgress?.chapterIndex ?? 0;
+        const startRatio = savedProgress?.chapterRatio ?? 0;
+
+        mountActiveEngine();
+        await renderChapter(startChapter, startRatio);
+        return;
+      }
+
       const book =
         meta.format === 'epub'
           ? await parseEpub(fileRecord.data, fileRecord.fileName)
@@ -558,6 +698,8 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
     destroyEngines();
     parsedBook?.cleanup();
     parsedBook = null;
+    parsedComic?.cleanup();
+    parsedComic = null;
     document.title = '素笺 · 本地电子书阅读器';
   };
 }
