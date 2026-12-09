@@ -182,6 +182,32 @@ input:focus-visible {
   gap: 10px;
 }
 
+.duplicate-modal-dialog {
+  max-width: 440px;
+}
+
+.duplicate-apply-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: -8px 0 20px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.duplicate-apply-all input[type='checkbox'] {
+  accent-color: var(--accent);
+  width: 15px;
+  height: 15px;
+  margin: 0;
+}
+
+.duplicate-modal-actions {
+  flex-wrap: wrap;
+}
+
 .backup-modal-dialog {
   max-width: 460px;
 }

@@ -17,6 +17,18 @@ export async function addBook(meta: BookMeta, fileRecord: BookFileRecord): Promi
   await transactionComplete(tx);
 }
 
+/** 替换书籍文件与元数据，同时保留原有的阅读进度与全部书签 */
+export async function replaceBookContent(
+  meta: BookMeta,
+  fileRecord: BookFileRecord,
+): Promise<void> {
+  const db = await openReaderDb();
+  const tx = db.transaction([STORE_BOOKS, STORE_BOOK_FILES], 'readwrite');
+  tx.objectStore(STORE_BOOKS).put(meta);
+  tx.objectStore(STORE_BOOK_FILES).put(fileRecord);
+  await transactionComplete(tx);
+}
+
 export async function listBooks(): Promise<BookMeta[]> {
   const db = await openReaderDb();
   const tx = db.transaction(STORE_BOOKS, 'readonly');

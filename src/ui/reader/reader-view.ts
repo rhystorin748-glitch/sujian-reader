@@ -1,7 +1,13 @@
 import type { Bookmark, ParsedBook, ParsedComic, ReaderSettings } from '../../types/index.js';
 import { parseComic } from '../../core/comic-parser.js';
 import { parseEpub } from '../../core/epub-parser.js';
-import { calculateBookPercent, clampRatio, isNearBookmarkPosition } from '../../core/progress.js';
+import {
+  calculateBookPercent,
+  clampRatio,
+  isNearBookmarkPosition,
+  ratioToPageIndex,
+  resolveBookPositionFromPercent,
+} from '../../core/progress.js';
 import { parseTxt } from '../../core/txt-parser.js';
 import {
   addBookmark,
@@ -48,10 +54,17 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
   let pagedEngine: PagedEngine | null = null;
   let comicEngine: ComicEngine | null = null;
   let saveTimer: number | null = null;
+  let isScrubbingProgress = false;
+  let isPointerScrubbing = false;
+  let previewHideTimer: number | null = null;
 
   const isComicMode = (): boolean => parsedComic !== null;
   const getTotalChapterCount = (): number =>
     parsedComic ? parsedComic.chapters.length : parsedBook?.chapters.length ?? 0;
+  const getChapterTitleAt = (index: number): string =>
+    parsedComic
+      ? parsedComic.chapters[index]?.title ?? `第 ${index + 1} 话`
+      : parsedBook?.chapters[index]?.title ?? `第 ${index + 1} 章`;
   const getCurrentChapterTitle = (): string =>
     parsedComic
       ? parsedComic.chapters[currentChapterIndex]?.title ?? ''
@@ -130,10 +143,58 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
   stage.className = 'reader-stage';
   stage.innerHTML = `<div class="reader-loading">正在解析书籍内容…</div>`;
 
-  // Bottom status bar
+  // Bottom status bar (progress scrubber + reading meta)
   const statusbar = document.createElement('footer');
   statusbar.className = 'reader-statusbar';
   statusbar.dataset.testid = 'reader-statusbar';
+
+  const progressRow = document.createElement('div');
+  progressRow.className = 'reader-progress-row';
+
+  const progressPrevBtn = document.createElement('button');
+  progressPrevBtn.type = 'button';
+  progressPrevBtn.className = 'reader-progress-step-btn';
+  progressPrevBtn.textContent = '‹';
+  progressPrevBtn.title = '上一章';
+  progressPrevBtn.setAttribute('aria-label', '上一章');
+  progressPrevBtn.dataset.testid = 'progress-prev-chapter';
+  progressPrevBtn.disabled = true;
+
+  const progressSliderWrap = document.createElement('div');
+  progressSliderWrap.className = 'reader-progress-slider-wrap';
+
+  const progressPreviewEl = document.createElement('div');
+  progressPreviewEl.className = 'reader-progress-preview';
+  progressPreviewEl.dataset.testid = 'reader-progress-preview';
+  progressPreviewEl.hidden = true;
+
+  const progressSlider = document.createElement('input');
+  progressSlider.type = 'range';
+  progressSlider.className = 'reader-progress-slider';
+  progressSlider.min = '0';
+  progressSlider.max = '1000';
+  progressSlider.step = '1';
+  progressSlider.value = '0';
+  progressSlider.disabled = true;
+  progressSlider.setAttribute('aria-label', '阅读进度');
+  progressSlider.dataset.testid = 'reader-progress-slider';
+  progressSlider.style.setProperty('--progress-percent', '0%');
+
+  progressSliderWrap.append(progressPreviewEl, progressSlider);
+
+  const progressNextBtn = document.createElement('button');
+  progressNextBtn.type = 'button';
+  progressNextBtn.className = 'reader-progress-step-btn';
+  progressNextBtn.textContent = '›';
+  progressNextBtn.title = '下一章';
+  progressNextBtn.setAttribute('aria-label', '下一章');
+  progressNextBtn.dataset.testid = 'progress-next-chapter';
+  progressNextBtn.disabled = true;
+
+  progressRow.append(progressPrevBtn, progressSliderWrap, progressNextBtn);
+
+  const statusMeta = document.createElement('div');
+  statusMeta.className = 'reader-status-meta';
 
   const statusLeft = document.createElement('div');
   statusLeft.className = 'status-left';
@@ -150,7 +211,8 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
   statusTotalPercentEl.dataset.testid = 'reader-total-progress';
   statusRight.append(statusModeEl, statusTotalPercentEl);
 
-  statusbar.append(statusLeft, statusRight);
+  statusMeta.append(statusLeft, statusRight);
+  statusbar.append(progressRow, statusMeta);
 
   page.append(topbar, stage, statusbar);
   container.appendChild(page);
@@ -174,6 +236,51 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
     quickBookmarkBtn.setAttribute('aria-label', hasNearby ? '移除当前位置书签' : '为当前位置添加书签');
   };
 
+  const syncProgressSliderUi = (percent: number) => {
+    const safePercent = Math.max(0, Math.min(100, percent));
+    const sliderVal = Math.round(safePercent * 10);
+    progressSlider.value = String(sliderVal);
+    progressSlider.style.setProperty('--progress-percent', `${safePercent.toFixed(1)}%`);
+    progressSlider.setAttribute(
+      'aria-valuetext',
+      `${isComicMode() ? '全本' : '全书'} ${safePercent.toFixed(1)}%`,
+    );
+  };
+
+  const formatSeekPreviewText = (percent: number): string => {
+    const safePercent = Math.max(0, Math.min(100, percent));
+    const target = resolveBookPositionFromPercent(chapterCharCounts, safePercent);
+    const targetTitle = getChapterTitleAt(target.chapterIndex);
+
+    if (parsedComic) {
+      const targetChapter = parsedComic.chapters[target.chapterIndex];
+      const pageCount = targetChapter?.pages.length ?? 0;
+      const pageNum = pageCount > 0 ? ratioToPageIndex(target.chapterRatio, pageCount) + 1 : 0;
+      const pageLabel = pageCount > 0 ? `第 ${pageNum} / ${pageCount} 页` : '0 / 0 页';
+      if (parsedComic.chapters.length <= 1) {
+        return `${pageLabel} · ${safePercent.toFixed(1)}%`;
+      }
+      return `${targetTitle} · ${pageLabel} · ${safePercent.toFixed(1)}%`;
+    }
+
+    return `${targetTitle} · 本章 ${Math.round(target.chapterRatio * 100)}% · 全书 ${safePercent.toFixed(1)}%`;
+  };
+
+  const showSeekPreview = (percent: number) => {
+    const safePercent = Math.max(0, Math.min(100, percent));
+    progressPreviewEl.textContent = formatSeekPreviewText(safePercent);
+    progressPreviewEl.style.left = `${Math.max(10, Math.min(90, safePercent))}%`;
+    progressPreviewEl.hidden = false;
+  };
+
+  const hideSeekPreview = () => {
+    if (previewHideTimer !== null) {
+      window.clearTimeout(previewHideTimer);
+      previewHideTimer = null;
+    }
+    progressPreviewEl.hidden = true;
+  };
+
   const updateStatusBar = () => {
     const chTitle = getCurrentChapterTitle();
     chapterTitleEl.textContent = chTitle;
@@ -184,6 +291,23 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
       currentChapterIndex,
       currentChapterRatio,
     );
+
+    const totalChapters = getTotalChapterCount();
+    const loaded = totalChapters > 0;
+    const prevLabel = isComicMode() ? '上一话' : '上一章';
+    const nextLabel = isComicMode() ? '下一话' : '下一章';
+    progressPrevBtn.title = prevLabel;
+    progressPrevBtn.setAttribute('aria-label', prevLabel);
+    progressNextBtn.title = nextLabel;
+    progressNextBtn.setAttribute('aria-label', nextLabel);
+    progressPrevBtn.disabled = !loaded || totalChapters <= 1 || currentChapterIndex <= 0;
+    progressNextBtn.disabled =
+      !loaded || totalChapters <= 1 || currentChapterIndex >= totalChapters - 1;
+    progressSlider.disabled = !loaded;
+
+    if (!isScrubbingProgress) {
+      syncProgressSliderUi(currentBookPercent);
+    }
 
     if (isComicMode()) {
       statusSubProgressEl.textContent = comicEngine?.getStatusText() ?? '';
@@ -513,6 +637,104 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
     },
   });
 
+  const commitSeekPercent = (percent: number) => {
+    if (!parsedBook && !parsedComic) return;
+    const target = resolveBookPositionFromPercent(chapterCharCounts, percent);
+    if (target.chapterIndex === currentChapterIndex) {
+      currentChapterRatio = target.chapterRatio;
+      if (isComicMode()) {
+        comicEngine?.goToRatio(target.chapterRatio);
+      } else if (settings.mode === 'paginated') {
+        pagedEngine?.goToRatio(target.chapterRatio);
+      } else {
+        scrollEngine?.goToRatio(target.chapterRatio);
+      }
+      updateStatusBar();
+      persistProgressNow();
+    } else {
+      void renderChapter(target.chapterIndex, target.chapterRatio);
+    }
+  };
+
+  progressPrevBtn.addEventListener('click', () => {
+    if (currentChapterIndex > 0) {
+      void renderChapter(currentChapterIndex - 1, 0);
+    }
+  });
+
+  progressNextBtn.addEventListener('click', () => {
+    if (currentChapterIndex < getTotalChapterCount() - 1) {
+      void renderChapter(currentChapterIndex + 1, 0);
+    }
+  });
+
+  let lastSliderInteractionWasPointer = false;
+
+  const endPointerScrub = () => {
+    if (!isPointerScrubbing) return;
+    isPointerScrubbing = false;
+    isScrubbingProgress = false;
+    hideSeekPreview();
+  };
+
+  progressSlider.addEventListener('pointerdown', () => {
+    if (progressSlider.disabled) return;
+    lastSliderInteractionWasPointer = true;
+    isPointerScrubbing = true;
+    isScrubbingProgress = true;
+    if (previewHideTimer !== null) {
+      window.clearTimeout(previewHideTimer);
+      previewHideTimer = null;
+    }
+    showSeekPreview(Number(progressSlider.value) / 10);
+  });
+
+  progressSlider.addEventListener('keydown', () => {
+    lastSliderInteractionWasPointer = false;
+  });
+
+  progressSlider.addEventListener('input', () => {
+    if (progressSlider.disabled) return;
+    const percent = Number(progressSlider.value) / 10;
+    progressSlider.style.setProperty('--progress-percent', `${percent.toFixed(1)}%`);
+    isScrubbingProgress = true;
+    showSeekPreview(percent);
+
+    if (!isPointerScrubbing) {
+      // 键盘调节滑块时，短暂展示预览并在 900ms 后自动收起
+      if (previewHideTimer !== null) {
+        window.clearTimeout(previewHideTimer);
+      }
+      previewHideTimer = window.setTimeout(() => {
+        previewHideTimer = null;
+        isScrubbingProgress = false;
+        progressPreviewEl.hidden = true;
+      }, 900);
+    }
+  });
+
+  progressSlider.addEventListener('change', () => {
+    if (progressSlider.disabled) return;
+    const percent = Number(progressSlider.value) / 10;
+    isPointerScrubbing = false;
+    isScrubbingProgress = false;
+    hideSeekPreview();
+    commitSeekPercent(percent);
+    if (lastSliderInteractionWasPointer) {
+      lastSliderInteractionWasPointer = false;
+      // 指针拖完后主动移出焦点，防止后续方向键翻页被滑块拦截
+      progressSlider.blur();
+    }
+  });
+
+  progressSlider.addEventListener('pointerup', endPointerScrub);
+  progressSlider.addEventListener('pointercancel', endPointerScrub);
+  progressSlider.addEventListener('blur', () => {
+    isPointerScrubbing = false;
+    isScrubbingProgress = false;
+    hideSeekPreview();
+  });
+
   backBtn.addEventListener('click', () => {
     persistProgressNow();
     navigateToBookshelf();
@@ -692,6 +914,7 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
   return () => {
     disposed = true;
     persistProgressNow();
+    hideSeekPreview();
     window.removeEventListener('keydown', onKeyDown);
     document.removeEventListener('visibilitychange', onVisibilityChange);
     window.removeEventListener('pagehide', onPageHide);
@@ -700,6 +923,6 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
     parsedBook = null;
     parsedComic?.cleanup();
     parsedComic = null;
-    document.title = '素笺 · 本地电子书阅读器';
+    document.title = '素笺 · 本地电子书与漫画阅读器';
   };
 }

@@ -580,4 +580,224 @@ test.describe('本地 Web 电子书阅读器端到端验收', () => {
     const comicCard = page.getByTestId('book-card').filter({ hasText: '风之旅人 · 初遇荒漠' });
     await expect(comicCard.getByTestId('book-progress-label')).toContainText('已读');
   });
+
+  test('阅读页底部可拖动进度条：电子书跨章定位/预览气泡/上下章切换、分页拖动及漫画进度拖动', async ({
+    page,
+  }) => {
+    const txtBuf = makeLongTxtBuffer();
+    const multiComicBuf = toUploadBuffer(await buildMultiChapterComicSample());
+
+    await page.goto('/');
+    await page.getByTestId('book-file-input').setInputFiles([
+      {
+        name: '江南手记.txt',
+        mimeType: 'text/plain',
+        buffer: txtBuf,
+      },
+      {
+        name: 'wind-journey.cbz',
+        mimeType: 'application/vnd.comicbook+zip',
+        buffer: multiComicBuf,
+      },
+    ]);
+    await expect(page.getByTestId('book-card')).toHaveCount(2);
+
+    // 1. 打开长篇 TXT，测试底部进度条拖动预览与跨章跳转
+    await page.getByTestId('book-card').filter({ hasText: '江南手记' }).click();
+    await expect(page.getByTestId('reader-page')).toBeVisible();
+
+    const slider = page.getByTestId('reader-progress-slider');
+    const preview = page.getByTestId('reader-progress-preview');
+    await expect(slider).toBeEnabled();
+    await expect(page.getByTestId('progress-prev-chapter')).toBeDisabled();
+    await expect(page.getByTestId('progress-next-chapter')).toBeEnabled();
+
+    // 模拟拖动到 85%（第三章 暮色归途）：先触发 input 验证悬浮预览气泡，再触发 change 确认跳转
+    await slider.evaluate((el: HTMLInputElement) => {
+      el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      el.value = '850';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await expect(preview).toBeVisible();
+    await expect(preview).toContainText('第三章 暮色归途');
+    await expect(preview).toContainText('85.0%');
+
+    await slider.evaluate((el: HTMLInputElement) => {
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    });
+    await expect(preview).toBeHidden();
+    await expect(page.getByTestId('reader-chapter-title')).toHaveText('第三章 暮色归途');
+    await expect(page.getByTestId('reader-total-progress')).toContainText('85.');
+
+    // 使用进度条左侧上一章快捷按钮回到第二章
+    await page.getByTestId('progress-prev-chapter').click();
+    await expect(page.getByTestId('reader-chapter-title')).toHaveText('第二章 午后书店');
+
+    // 切换到分页模式并拖动滑块定位到第一章，刷新页面确认进度已持久化
+    await page.getByTestId('reader-settings-btn').click();
+    await page.getByTestId('mode-paginated').click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('paged-viewport')).toBeVisible();
+
+    await slider.evaluate((el: HTMLInputElement) => {
+      el.value = '200';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await expect(page.getByTestId('reader-chapter-title')).toHaveText('第一章 江南晨雾');
+    await page.waitForTimeout(400);
+
+    await page.reload();
+    await expect(page.getByTestId('reader-chapter-title')).toHaveText('第一章 江南晨雾');
+    const persistedSliderVal = Number(await page.getByTestId('reader-progress-slider').inputValue());
+    expect(persistedSliderVal).toBeGreaterThan(50);
+
+    // 2. 返回书架打开多话漫画，验证漫画底部进度条预览页码与跨话拖动
+    await page.getByTestId('reader-back-btn').click();
+    await page.getByTestId('book-card').filter({ hasText: '风之旅人 · 初遇荒漠' }).click();
+    await expect(page.getByTestId('comic-strip-container')).toBeVisible();
+
+    const comicSlider = page.getByTestId('reader-progress-slider');
+    await comicSlider.evaluate((el: HTMLInputElement) => {
+      el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      el.value = '1000';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await expect(page.getByTestId('reader-progress-preview')).toContainText('第10话');
+    await expect(page.getByTestId('reader-progress-preview')).toContainText('第 2 / 2 页');
+
+    await comicSlider.evaluate((el: HTMLInputElement) => {
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    });
+    await expect(page.getByTestId('reader-chapter-title')).toHaveText('第10话');
+    await expect(page.getByTestId('reader-chapter-progress')).toHaveText('第 2 / 2 页');
+  });
+
+  test('书架搜索、排序持久化与重复导入处理（跳过 / 替换保留进度 / 保留两份 / 批量同处理）', async ({
+    page,
+  }) => {
+    const epub2Buf = toUploadBuffer(await buildEpub2Sample());
+    const txtBuf = makeLongTxtBuffer();
+    const multiComicBuf = toUploadBuffer(await buildMultiChapterComicSample());
+
+    await page.goto('/');
+    await page.getByTestId('book-file-input').setInputFiles([
+      {
+        name: '山林旧事.epub',
+        mimeType: 'application/epub+zip',
+        buffer: epub2Buf,
+      },
+      {
+        name: '江南手记.txt',
+        mimeType: 'text/plain',
+        buffer: txtBuf,
+      },
+      {
+        name: 'wind-journey.cbz',
+        mimeType: 'application/vnd.comicbook+zip',
+        buffer: multiComicBuf,
+      },
+    ]);
+    await expect(page.getByTestId('book-card')).toHaveCount(3);
+
+    // 给《江南手记》制造较高的阅读进度并添加书签，后续测试按进度排序与替换保留进度
+    await page.getByTestId('book-card').filter({ hasText: '江南手记' }).click();
+    await page.getByTestId('reader-toc-btn').click();
+    await page.getByTestId('toc-item').filter({ hasText: '第三章 暮色归途' }).click();
+    await page.getByTestId('reader-quick-bookmark-btn').click();
+    await page.waitForTimeout(350);
+    await page.getByTestId('reader-back-btn').click();
+    await expect(page.getByTestId('book-card')).toHaveCount(3);
+
+    // 1. 书架搜索：按作者搜索、按书名搜索、无匹配空态与清除搜索
+    const searchInput = page.getByTestId('bookshelf-search-input');
+    await searchInput.fill('林深');
+    await expect(page.getByTestId('book-card')).toHaveCount(1);
+    await expect(page.getByTestId('book-card').first()).toContainText('山林旧事');
+    await expect(searchInput).toBeFocused();
+
+    await searchInput.fill('不存在的书名关键字');
+    await expect(page.getByTestId('empty-search-bookshelf')).toBeVisible();
+    await page.getByTestId('clear-search-btn').click();
+    await expect(page.getByTestId('book-card')).toHaveCount(3);
+
+    // 2. 书架排序切换与持久化
+    const sortSelect = page.getByTestId('bookshelf-sort-select');
+    await sortSelect.selectOption('progress');
+    await expect(page.getByTestId('book-card').first()).toContainText('江南手记');
+
+    await sortSelect.selectOption('addedAt');
+    await expect(page.getByTestId('book-card').first()).toContainText('风之旅人 · 初遇荒漠');
+
+    await sortSelect.selectOption('title');
+    await page.reload();
+    await expect(page.getByTestId('bookshelf-sort-select')).toHaveValue('title');
+
+    // 3. 重复导入：跳过
+    await page.getByTestId('book-file-input').setInputFiles([
+      {
+        name: '江南手记-重命名副本.txt',
+        mimeType: 'text/plain',
+        buffer: txtBuf,
+      },
+    ]);
+    await expect(page.getByTestId('duplicate-modal')).toBeVisible();
+    await expect(page.getByTestId('duplicate-modal')).toContainText('江南手记');
+    await page.getByTestId('duplicate-skip').click();
+    await expect(page.getByTestId('duplicate-modal')).toBeHidden();
+    await expect(page.getByTestId('book-card')).toHaveCount(3);
+
+    // 4. 重复导入：替换原文件（必须保留原阅读进度和书签）
+    await page.getByTestId('book-file-input').setInputFiles([
+      {
+        name: '江南手记.txt',
+        mimeType: 'text/plain',
+        buffer: txtBuf,
+      },
+    ]);
+    await expect(page.getByTestId('duplicate-modal')).toBeVisible();
+    await page.getByTestId('duplicate-replace').click();
+    await expect(page.getByTestId('duplicate-modal')).toBeHidden();
+    await expect(page.getByTestId('book-card')).toHaveCount(3);
+
+    await page.getByTestId('book-card').filter({ hasText: '江南手记' }).click();
+    await expect(page.getByTestId('reader-chapter-title')).toHaveText('第三章 暮色归途');
+    await page.getByTestId('reader-bookmarks-btn').click();
+    await expect(page.getByTestId('bookmark-item')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await page.getByTestId('reader-back-btn').click();
+
+    // 5. 重复导入：保留两份
+    await page.getByTestId('book-file-input').setInputFiles([
+      {
+        name: '山林旧事.epub',
+        mimeType: 'application/epub+zip',
+        buffer: epub2Buf,
+      },
+    ]);
+    await expect(page.getByTestId('duplicate-modal')).toBeVisible();
+    await page.getByTestId('duplicate-keep').click();
+    await expect(page.getByTestId('book-card')).toHaveCount(4);
+
+    // 6. 批量重复导入并勾选「对本次其余重复书籍应用相同处理」
+    await page.getByTestId('book-file-input').setInputFiles([
+      {
+        name: '山林旧事.epub',
+        mimeType: 'application/epub+zip',
+        buffer: epub2Buf,
+      },
+      {
+        name: 'wind-journey.cbz',
+        mimeType: 'application/vnd.comicbook+zip',
+        buffer: multiComicBuf,
+      },
+    ]);
+    await expect(page.getByTestId('duplicate-modal')).toBeVisible();
+    await page.getByTestId('duplicate-apply-all').check();
+    await page.getByTestId('duplicate-skip').click();
+    await expect(page.getByTestId('duplicate-modal')).toBeHidden();
+    await expect(page.getByTestId('book-card')).toHaveCount(4);
+  });
 });

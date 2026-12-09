@@ -5,6 +5,7 @@ import {
   pageIndexToRatio,
   ratioToPageIndex,
   ratioToScrollTop,
+  resolveBookPositionFromPercent,
   scrollPositionToRatio,
 } from '../../src/core/progress.js';
 
@@ -36,5 +37,48 @@ describe('progress calculations', () => {
     expect(isNearBookmarkPosition(1, 0.42, 1, 0.44)).toBe(true);
     expect(isNearBookmarkPosition(1, 0.42, 1, 0.5)).toBe(false);
     expect(isNearBookmarkPosition(1, 0.42, 2, 0.42)).toBe(false);
+  });
+
+  it('resolves chapter index and ratio from overall book percentage accurately', () => {
+    const weights = [1000, 3000, 1000]; // total 5000
+
+    expect(resolveBookPositionFromPercent([], 50)).toEqual({ chapterIndex: 0, chapterRatio: 0 });
+    expect(resolveBookPositionFromPercent(weights, -10)).toEqual({ chapterIndex: 0, chapterRatio: 0 });
+    expect(resolveBookPositionFromPercent(weights, Number.NaN)).toEqual({
+      chapterIndex: 0,
+      chapterRatio: 0,
+    });
+    expect(resolveBookPositionFromPercent(weights, 0)).toEqual({ chapterIndex: 0, chapterRatio: 0 });
+    expect(resolveBookPositionFromPercent(weights, 10)).toEqual({
+      chapterIndex: 0,
+      chapterRatio: 0.5,
+    });
+    expect(resolveBookPositionFromPercent(weights, 20)).toEqual({
+      chapterIndex: 1,
+      chapterRatio: 0,
+    });
+    expect(resolveBookPositionFromPercent(weights, 50)).toEqual({
+      chapterIndex: 1,
+      chapterRatio: 0.5,
+    });
+    expect(resolveBookPositionFromPercent(weights, 90)).toEqual({
+      chapterIndex: 2,
+      chapterRatio: 0.5,
+    });
+    expect(resolveBookPositionFromPercent(weights, 100)).toEqual({
+      chapterIndex: 2,
+      chapterRatio: 1,
+    });
+    expect(resolveBookPositionFromPercent(weights, 120)).toEqual({
+      chapterIndex: 2,
+      chapterRatio: 1,
+    });
+
+    // 与 calculateBookPercent 保持往返一致
+    for (const targetPercent of [0, 12.5, 35, 68.4, 100]) {
+      const pos = resolveBookPositionFromPercent(weights, targetPercent);
+      const recomputed = calculateBookPercent(weights, pos.chapterIndex, pos.chapterRatio);
+      expect(recomputed).toBeCloseTo(targetPercent, 1);
+    }
   });
 });

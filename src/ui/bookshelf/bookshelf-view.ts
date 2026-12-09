@@ -1,10 +1,21 @@
-import type { BookMeta, ReaderTheme } from '../../types/index.js';
-import { importBookFiles } from '../../core/importer.js';
+import type {
+  BookMeta,
+  BookshelfFilter,
+  BookshelfSortBy,
+  ReaderTheme,
+} from '../../types/index.js';
+import {
+  filterAndSortBooks,
+  loadBookshelfSort,
+  saveBookshelfSort,
+} from '../../core/bookshelf.js';
+import { importBookFiles, type DuplicateStrategy } from '../../core/importer.js';
 import { promptPwaInstall, subscribeInstallAvailability } from '../../pwa/pwa-manager.js';
 import { deleteBook, listBooks } from '../../storage/book-store.js';
 import { applySettingsToDocument, loadSettings, saveSettings } from '../../storage/settings-store.js';
 import { showBackupModal } from '../components/backup-modal.js';
 import { showConfirmModal } from '../components/confirm-modal.js';
+import { showDuplicateModal } from '../components/duplicate-modal.js';
 import { showToast } from '../components/toast.js';
 import { navigateToReader } from '../router.js';
 
@@ -15,31 +26,33 @@ const THEME_LABELS: Record<ReaderTheme, string> = {
   dark: '夜间',
 };
 
-function formatProgressText(percent: number): string {
-  if (percent <= 0) return '未开始阅读';
-  if (percent >= 99.9) return '已读完';
-  return `已读 ${percent.toFixed(1)}%`;
-}
-
-type BookshelfFilter = 'all' | 'ebook' | 'comic';
-
 const FILTER_OPTIONS: { value: BookshelfFilter; label: string; testId: string }[] = [
   { value: 'all', label: '全部', testId: 'bookshelf-filter-all' },
   { value: 'ebook', label: '电子书', testId: 'bookshelf-filter-ebook' },
   { value: 'comic', label: '漫画', testId: 'bookshelf-filter-comic' },
 ];
 
-function matchesBookshelfFilter(book: BookMeta, filter: BookshelfFilter): boolean {
-  if (filter === 'comic') return book.format === 'cbz';
-  if (filter === 'ebook') return book.format !== 'cbz';
-  return true;
+const SORT_OPTIONS: { value: BookshelfSortBy; label: string }[] = [
+  { value: 'lastRead', label: '最近阅读' },
+  { value: 'addedAt', label: '最近添加' },
+  { value: 'title', label: '按书名' },
+  { value: 'progress', label: '按阅读进度' },
+];
+
+function formatProgressText(percent: number): string {
+  if (percent <= 0) return '未开始阅读';
+  if (percent >= 99.9) return '已读完';
+  return `已读 ${percent.toFixed(1)}%`;
 }
 
 export function mountBookshelfView(container: HTMLElement): () => void {
   let disposed = false;
   let importing = false;
+  const pendingImportBatches: File[][] = [];
   let dragDepth = 0;
   let activeFilter: BookshelfFilter = 'all';
+  let activeSort: BookshelfSortBy = loadBookshelfSort();
+  let searchQuery = '';
   let cachedBooks: BookMeta[] = [];
 
   container.innerHTML = '';
@@ -66,7 +79,7 @@ export function mountBookshelfView(container: HTMLElement): () => void {
   brand.className = 'brand';
   brand.innerHTML = `
     <h1 class="brand-title">素笺</h1>
-    <span class="brand-subtitle">本地电子书阅读器</span>
+    <span class="brand-subtitle">本地电子书与漫画阅读器</span>
   `;
 
   const actions = document.createElement('div');
@@ -114,6 +127,103 @@ export function mountBookshelfView(container: HTMLElement): () => void {
   const main = document.createElement('main');
   main.className = 'bookshelf-main';
 
+  // Persistent empty state container (shown only when bookshelf has 0 books)
+  const emptyHost = document.createElement('div');
+
+  // Persistent toolbar (kept mounted while typing so search input never loses focus)
+  const toolbarEl = document.createElement('div');
+  toolbarEl.className = 'bookshelf-meta-bar';
+  toolbarEl.hidden = true;
+
+  const metaLeft = document.createElement('div');
+  metaLeft.className = 'bookshelf-meta-left';
+
+  const filterGroup = document.createElement('div');
+  filterGroup.className = 'bookshelf-filter-group';
+  filterGroup.setAttribute('role', 'tablist');
+  filterGroup.setAttribute('aria-label', '按类型筛选书架');
+
+  const filterButtons = new Map<BookshelfFilter, HTMLButtonElement>();
+  for (const opt of FILTER_OPTIONS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'bookshelf-filter-btn';
+    btn.setAttribute('role', 'tab');
+    btn.dataset.testid = opt.testId;
+    btn.addEventListener('click', () => {
+      if (activeFilter === opt.value) return;
+      activeFilter = opt.value;
+      renderGrid();
+    });
+    filterButtons.set(opt.value, btn);
+    filterGroup.appendChild(btn);
+  }
+
+  metaLeft.appendChild(filterGroup);
+
+  const controlsEl = document.createElement('div');
+  controlsEl.className = 'bookshelf-controls';
+
+  // Search box
+  const searchWrap = document.createElement('div');
+  searchWrap.className = 'bookshelf-search-wrap';
+
+  const searchIcon = document.createElement('span');
+  searchIcon.className = 'bookshelf-search-icon';
+  searchIcon.setAttribute('aria-hidden', 'true');
+  searchIcon.innerHTML = `
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="11" cy="11" r="8"></circle>
+      <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+    </svg>
+  `;
+
+  const searchInput = document.createElement('input');
+  searchInput.type = 'search';
+  searchInput.className = 'bookshelf-search-input';
+  searchInput.placeholder = '搜索书名或作者…';
+  searchInput.setAttribute('aria-label', '搜索书架');
+  searchInput.dataset.testid = 'bookshelf-search-input';
+
+  const searchClearBtn = document.createElement('button');
+  searchClearBtn.type = 'button';
+  searchClearBtn.className = 'bookshelf-search-clear';
+  searchClearBtn.textContent = '×';
+  searchClearBtn.title = '清空搜索';
+  searchClearBtn.setAttribute('aria-label', '清空搜索');
+  searchClearBtn.dataset.testid = 'bookshelf-search-clear';
+  searchClearBtn.hidden = true;
+
+  searchWrap.append(searchIcon, searchInput, searchClearBtn);
+
+  // Sort selector
+  const sortWrap = document.createElement('label');
+  sortWrap.className = 'bookshelf-sort-wrap';
+
+  const sortLabel = document.createElement('span');
+  sortLabel.className = 'bookshelf-sort-label';
+  sortLabel.textContent = '排序';
+
+  const sortSelect = document.createElement('select');
+  sortSelect.className = 'bookshelf-sort-select';
+  sortSelect.setAttribute('aria-label', '书架排序方式');
+  sortSelect.dataset.testid = 'bookshelf-sort-select';
+
+  for (const opt of SORT_OPTIONS) {
+    const optionEl = document.createElement('option');
+    optionEl.value = opt.value;
+    optionEl.textContent = opt.label;
+    sortSelect.appendChild(optionEl);
+  }
+  sortSelect.value = activeSort;
+
+  sortWrap.append(sortLabel, sortSelect);
+  controlsEl.append(searchWrap, sortWrap);
+  toolbarEl.append(metaLeft, controlsEl);
+
+  const contentHost = document.createElement('div');
+  main.append(emptyHost, toolbarEl, contentHost);
+
   // Drag overlay
   const dropOverlay = document.createElement('div');
   dropOverlay.className = 'drop-overlay';
@@ -127,82 +237,109 @@ export function mountBookshelfView(container: HTMLElement): () => void {
   page.append(fileInput, header, main, dropOverlay);
   container.appendChild(page);
 
-  const renderBooks = (books: BookMeta[]) => {
-    if (disposed) return;
-    main.innerHTML = '';
+  const updateToolbarCounts = () => {
+    const comicCount = cachedBooks.filter((b) => b.format === 'cbz').length;
+    const ebookCount = cachedBooks.length - comicCount;
 
-    if (books.length === 0) {
-      const empty = document.createElement('section');
-      empty.className = 'empty-shelf';
-      empty.dataset.testid = 'empty-bookshelf';
-      empty.innerHTML = `
-        <div class="empty-shelf-icon" aria-hidden="true">
-          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
-            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
-          </svg>
-        </div>
-        <h2 class="empty-shelf-title">书架还是空的</h2>
-        <p class="empty-shelf-desc">将本地 .epub、.txt 电子书或 .cbz、.zip 漫画拖拽到此处，或点击下方按钮导入。<br/>所有文件、进度与书签均保存在当前浏览器本地。</p>
-      `;
-      const cta = document.createElement('button');
-      cta.type = 'button';
-      cta.className = 'btn btn-primary';
-      cta.textContent = '选择本地电子书 / 漫画';
-      cta.dataset.testid = 'empty-import-btn';
-      cta.addEventListener('click', () => fileInput.click());
-      empty.appendChild(cta);
-      main.appendChild(empty);
+    for (const opt of FILTER_OPTIONS) {
+      const btn = filterButtons.get(opt.value);
+      if (!btn) continue;
+      const count =
+        opt.value === 'all'
+          ? cachedBooks.length
+          : opt.value === 'comic'
+            ? comicCount
+            : ebookCount;
+      const isActive = activeFilter === opt.value;
+      btn.classList.toggle('is-active', isActive);
+      btn.setAttribute('aria-selected', String(isActive));
+      btn.textContent = `${opt.label} (${count})`;
+    }
+
+    searchClearBtn.hidden = searchQuery.length === 0;
+  };
+
+  const renderEmptyBookshelf = () => {
+    emptyHost.innerHTML = '';
+    const empty = document.createElement('section');
+    empty.className = 'empty-shelf';
+    empty.dataset.testid = 'empty-bookshelf';
+    empty.innerHTML = `
+      <div class="empty-shelf-icon" aria-hidden="true">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+        </svg>
+      </div>
+      <h2 class="empty-shelf-title">书架还是空的</h2>
+      <p class="empty-shelf-desc">将本地 .epub、.txt 电子书或 .cbz、.zip 漫画拖拽到此处，或点击下方按钮导入。<br/>所有文件、进度与书签均保存在当前浏览器本地。</p>
+    `;
+    const cta = document.createElement('button');
+    cta.type = 'button';
+    cta.className = 'btn btn-primary';
+    cta.textContent = '选择本地电子书 / 漫画';
+    cta.dataset.testid = 'empty-import-btn';
+    cta.addEventListener('click', () => fileInput.click());
+    empty.appendChild(cta);
+    emptyHost.appendChild(empty);
+  };
+
+  const renderGrid = () => {
+    if (disposed) return;
+
+    if (cachedBooks.length === 0) {
+      toolbarEl.hidden = true;
+      contentHost.innerHTML = '';
+      renderEmptyBookshelf();
       return;
     }
 
-    const filteredBooks = books.filter((b) => matchesBookshelfFilter(b, activeFilter));
-    const comicCount = books.filter((b) => b.format === 'cbz').length;
-    const ebookCount = books.length - comicCount;
+    emptyHost.innerHTML = '';
+    toolbarEl.hidden = false;
+    updateToolbarCounts();
+    contentHost.innerHTML = '';
 
-    const metaBar = document.createElement('div');
-    metaBar.className = 'bookshelf-meta-bar';
+    const visibleBooks = filterAndSortBooks(cachedBooks, {
+      filter: activeFilter,
+      sortBy: activeSort,
+      query: searchQuery,
+    });
 
-    const metaLeft = document.createElement('div');
-    metaLeft.className = 'bookshelf-meta-left';
+    if (visibleBooks.length === 0) {
+      const trimmedQuery = searchQuery.trim();
+      if (trimmedQuery) {
+        const emptySearch = document.createElement('section');
+        emptySearch.className = 'empty-shelf empty-shelf-filtered';
+        emptySearch.dataset.testid = 'empty-search-bookshelf';
 
-    const filterGroup = document.createElement('div');
-    filterGroup.className = 'bookshelf-filter-group';
-    filterGroup.setAttribute('role', 'tablist');
-    filterGroup.setAttribute('aria-label', '按类型筛选书架');
+        const title = document.createElement('h2');
+        title.className = 'empty-shelf-title';
+        title.textContent = `未找到与「${trimmedQuery}」匹配的书籍`;
 
-    for (const opt of FILTER_OPTIONS) {
-      const count =
-        opt.value === 'all' ? books.length : opt.value === 'comic' ? comicCount : ebookCount;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `bookshelf-filter-btn${activeFilter === opt.value ? ' is-active' : ''}`;
-      btn.setAttribute('role', 'tab');
-      btn.setAttribute('aria-selected', String(activeFilter === opt.value));
-      btn.dataset.testid = opt.testId;
-      btn.textContent = `${opt.label} (${count})`;
-      btn.addEventListener('click', () => {
-        if (activeFilter === opt.value) return;
-        activeFilter = opt.value;
-        renderBooks(cachedBooks);
-      });
-      filterGroup.appendChild(btn);
-    }
+        const desc = document.createElement('p');
+        desc.className = 'empty-shelf-desc';
+        desc.textContent =
+          activeFilter === 'all'
+            ? '试试更换关键词，或清空搜索查看全部书架内容。'
+            : '试试切换分类标签或清空搜索关键词。';
 
-    const summarySpan = document.createElement('span');
-    summarySpan.className = 'bookshelf-summary';
-    summarySpan.innerHTML = `按最近阅读排序`;
+        const resetBtn = document.createElement('button');
+        resetBtn.type = 'button';
+        resetBtn.className = 'btn btn-secondary';
+        resetBtn.textContent = '清除搜索';
+        resetBtn.dataset.testid = 'clear-search-btn';
+        resetBtn.addEventListener('click', () => {
+          searchQuery = '';
+          searchInput.value = '';
+          renderGrid();
+          searchInput.focus();
+        });
 
-    metaLeft.append(filterGroup, summarySpan);
+        emptySearch.append(title, desc, resetBtn);
+        contentHost.appendChild(emptySearch);
+        return;
+      }
 
-    const hintSpan = document.createElement('span');
-    hintSpan.className = 'bookshelf-hint';
-    hintSpan.textContent = '支持拖拽 .epub / .txt / .cbz / .zip 快速导入';
-
-    metaBar.append(metaLeft, hintSpan);
-    main.appendChild(metaBar);
-
-    if (filteredBooks.length === 0) {
       const emptyFiltered = document.createElement('section');
       emptyFiltered.className = 'empty-shelf empty-shelf-filtered';
       emptyFiltered.dataset.testid = 'empty-filtered-bookshelf';
@@ -212,7 +349,7 @@ export function mountBookshelfView(container: HTMLElement): () => void {
         <h2 class="empty-shelf-title">当前分类暂无${targetLabel}</h2>
         <p class="empty-shelf-desc">拖入 ${extHint} 文件，或点击右上角“导入书籍”按钮添加。</p>
       `;
-      main.appendChild(emptyFiltered);
+      contentHost.appendChild(emptyFiltered);
       return;
     }
 
@@ -220,7 +357,7 @@ export function mountBookshelfView(container: HTMLElement): () => void {
     grid.className = 'book-grid';
     grid.dataset.testid = 'book-grid';
 
-    for (const book of filteredBooks) {
+    for (const book of visibleBooks) {
       const card = document.createElement('article');
       card.className = 'book-card';
       card.dataset.testid = 'book-card';
@@ -320,43 +457,113 @@ export function mountBookshelfView(container: HTMLElement): () => void {
       grid.appendChild(card);
     }
 
-    main.appendChild(grid);
+    contentHost.appendChild(grid);
   };
 
   const refreshBooks = async () => {
     try {
       const books = await listBooks();
       cachedBooks = books;
-      renderBooks(books);
+      renderGrid();
     } catch (err) {
       showToast(err instanceof Error ? err.message : '读取书架失败', 'error');
     }
   };
 
+  searchInput.addEventListener('input', () => {
+    searchQuery = searchInput.value;
+    renderGrid();
+  });
+
+  searchInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && searchQuery) {
+      event.preventDefault();
+      searchQuery = '';
+      searchInput.value = '';
+      renderGrid();
+    }
+  });
+
+  searchClearBtn.addEventListener('click', () => {
+    searchQuery = '';
+    searchInput.value = '';
+    renderGrid();
+    searchInput.focus();
+  });
+
+  sortSelect.addEventListener('change', () => {
+    activeSort = saveBookshelfSort(sortSelect.value as BookshelfSortBy);
+    renderGrid();
+  });
+
   const handleImportFiles = async (files: FileList | File[]) => {
-    if (importing || files.length === 0) return;
+    const batch = Array.from(files);
+    if (batch.length === 0) return;
+
+    if (importing) {
+      pendingImportBatches.push(batch);
+      return;
+    }
+
     importing = true;
     importBtn.disabled = true;
     importBtn.textContent = '导入中…';
 
     try {
-      const { imported, failed } = await importBookFiles(files);
-      if (imported.length > 0) {
-        const msg =
-          imported.length === 1
-            ? `已导入《${imported[0]!.title}》`
-            : `已成功导入 ${imported.length} 本书`;
-        showToast(msg);
+      let currentBatch: File[] | undefined = batch;
+      while (currentBatch && !disposed) {
+        let batchDuplicateStrategy: DuplicateStrategy | null = null;
+        const { imported, replaced, skipped, failed } = await importBookFiles(currentBatch, {
+          onDuplicate: async (notice) => {
+            if (disposed) return 'skip';
+            if (batchDuplicateStrategy !== null) {
+              return batchDuplicateStrategy;
+            }
+            const decision = await showDuplicateModal(notice);
+            if (decision.applyToAll) {
+              batchDuplicateStrategy = decision.strategy;
+            }
+            return decision.strategy;
+          },
+        });
+
+        const summaryParts: string[] = [];
+        if (imported.length > 0) {
+          summaryParts.push(
+            imported.length === 1 && replaced.length === 0 && skipped.length === 0
+              ? `已导入《${imported[0]!.title}》`
+              : `已导入 ${imported.length} 本`,
+          );
+        }
+        if (replaced.length > 0) {
+          summaryParts.push(
+            replaced.length === 1 && imported.length === 0 && skipped.length === 0
+              ? `已更新《${replaced[0]!.title}》（保留原有进度与书签）`
+              : `替换更新 ${replaced.length} 本`,
+          );
+        }
+        if (skipped.length > 0) {
+          summaryParts.push(
+            skipped.length === 1 && imported.length === 0 && replaced.length === 0
+              ? `《${skipped[0]!.existingBook.title}》已在书架中，已跳过重复导入`
+              : `跳过 ${skipped.length} 本重复`,
+          );
+        }
+
+        if (summaryParts.length > 0) {
+          showToast(summaryParts.join('，'));
+        }
+        for (const fail of failed) {
+          showToast(`《${fail.fileName}》导入失败：${fail.reason}`, 'error', 4200);
+        }
+        await refreshBooks();
+
+        currentBatch = pendingImportBatches.shift();
       }
-      for (const fail of failed) {
-        showToast(`《${fail.fileName}》导入失败：${fail.reason}`, 'error', 4200);
-      }
-      await refreshBooks();
     } finally {
       importing = false;
       importBtn.disabled = false;
       importBtn.textContent = '+ 导入书籍';
-      fileInput.value = '';
     }
   };
 
@@ -398,7 +605,9 @@ export function mountBookshelfView(container: HTMLElement): () => void {
 
   fileInput.addEventListener('change', () => {
     if (fileInput.files && fileInput.files.length > 0) {
-      void handleImportFiles(fileInput.files);
+      const picked = Array.from(fileInput.files);
+      fileInput.value = '';
+      void handleImportFiles(picked);
     }
   });
 

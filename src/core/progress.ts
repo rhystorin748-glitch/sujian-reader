@@ -28,6 +28,45 @@ export function calculateBookPercent(
   return Math.round(clamped * 10) / 10;
 }
 
+export interface BookPosition {
+  chapterIndex: number;
+  chapterRatio: number;
+}
+
+/** 根据全书百分比（0~100）反算对应的章节索引与章内位置比例 */
+export function resolveBookPositionFromPercent(
+  chapterCharCounts: number[],
+  percent: number,
+): BookPosition {
+  if (chapterCharCounts.length === 0) {
+    return { chapterIndex: 0, chapterRatio: 0 };
+  }
+  if (!Number.isFinite(percent) || percent <= 0) {
+    return { chapterIndex: 0, chapterRatio: 0 };
+  }
+  if (percent >= 100) {
+    return { chapterIndex: chapterCharCounts.length - 1, chapterRatio: 1 };
+  }
+
+  const weights = chapterCharCounts.map((n) => Math.max(1, n));
+  const totalWeight = weights.reduce((sum, w) => sum + w, 0);
+  const targetOffset = (percent / 100) * totalWeight;
+
+  let accumulated = 0;
+  for (let i = 0; i < weights.length; i++) {
+    const weight = weights[i]!;
+    if (targetOffset < accumulated + weight || i === weights.length - 1) {
+      return {
+        chapterIndex: i,
+        chapterRatio: clampRatio((targetOffset - accumulated) / weight),
+      };
+    }
+    accumulated += weight;
+  }
+
+  return { chapterIndex: weights.length - 1, chapterRatio: 1 };
+}
+
 export function scrollPositionToRatio(
   scrollTop: number,
   scrollHeight: number,

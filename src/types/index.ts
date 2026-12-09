@@ -1,4 +1,6 @@
 export type BookFormat = 'epub' | 'txt' | 'cbz';
+export type BookshelfFilter = 'all' | 'ebook' | 'comic';
+export type BookshelfSortBy = 'lastRead' | 'addedAt' | 'title' | 'progress';
 export type ReadingMode = 'scroll' | 'paginated';
 export type ComicReadingMode = 'strip' | 'single';
 export type ComicDirection = 'ltr' | 'rtl';
@@ -19,6 +21,8 @@ export interface BookMeta {
   addedAt: number;
   lastReadAt: number;
   progressPercent: number;
+  /** 可选内容指纹，用于高效精准识别重复导入 */
+  fileFingerprint?: string;
 }
 
 /** 书籍原文件（独立存于 IndexedDB bookFiles 表，避免打开书架时加载大体积二进制） */
