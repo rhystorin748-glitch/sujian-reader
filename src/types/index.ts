@@ -1,7 +1,7 @@
 export type BookFormat = 'epub' | 'txt' | 'cbz';
 export type BookshelfFilter = 'all' | 'ebook' | 'comic';
 export type BookshelfSortBy = 'lastRead' | 'addedAt' | 'title' | 'progress';
-export type ReadingMode = 'scroll' | 'paginated';
+export type ReadingMode = 'cards' | 'scroll' | 'paginated';
 export type ComicReadingMode = 'strip' | 'single';
 export type ComicDirection = 'ltr' | 'rtl';
 export type ComicFitMode = 'width' | 'contain';

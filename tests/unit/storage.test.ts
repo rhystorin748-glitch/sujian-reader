@@ -124,10 +124,27 @@ describe('localStorage settings-store', () => {
   });
 
   it('returns defaults on empty or corrupted storage and clamps out-of-range values', () => {
+    expect(DEFAULT_READER_SETTINGS.mode).toBe('cards');
+    expect(DEFAULT_READER_SETTINGS.fontFamily).toBe('serif');
     expect(loadSettings()).toEqual(DEFAULT_READER_SETTINGS);
 
     window.localStorage.setItem(SETTINGS_STORAGE_KEY, '{not-valid-json');
     expect(loadSettings()).toEqual(DEFAULT_READER_SETTINGS);
+
+    // 老用户已保存的 scroll 模式应被保留而不被新默认 cards 覆盖
+    window.localStorage.setItem(
+      SETTINGS_STORAGE_KEY,
+      JSON.stringify({ mode: 'scroll', fontFamily: 'system' }),
+    );
+    expect(loadSettings().mode).toBe('scroll');
+    expect(loadSettings().fontFamily).toBe('system');
+
+    // 非法 mode 应安全回落到 cards
+    window.localStorage.setItem(
+      SETTINGS_STORAGE_KEY,
+      JSON.stringify({ mode: 'invalid-mode' }),
+    );
+    expect(loadSettings().mode).toBe('cards');
 
     window.localStorage.setItem(
       SETTINGS_STORAGE_KEY,

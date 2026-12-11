@@ -12,18 +12,18 @@ export const SETTINGS_STORAGE_KEY = 'local-ebook-reader:settings:v1';
 
 export const DEFAULT_READER_SETTINGS: Readonly<ReaderSettings> = {
   theme: 'light',
-  mode: 'scroll',
+  mode: 'cards',
   fontSize: 18,
   lineHeight: 1.8,
   contentWidth: 760,
-  fontFamily: 'system',
+  fontFamily: 'serif',
   comicMode: 'strip',
   comicDirection: 'ltr',
   comicFit: 'width',
 };
 
 const VALID_THEMES = new Set<ReaderTheme>(['light', 'sepia', 'dark']);
-const VALID_MODES = new Set<ReadingMode>(['scroll', 'paginated']);
+const VALID_MODES = new Set<ReadingMode>(['cards', 'scroll', 'paginated']);
 const VALID_FONTS = new Set<ReaderFontFamily>(['system', 'serif', 'sans']);
 const VALID_COMIC_MODES = new Set<ComicReadingMode>(['strip', 'single']);
 const VALID_COMIC_DIRECTIONS = new Set<ComicDirection>(['ltr', 'rtl']);
