@@ -1,22 +1,22 @@
 import type { BookFormat } from '../types/index.js';
 
 interface CoverPalette {
-  bg: string;
-  spine: string;
+  page: string;
+  card: string;
+  border: string;
   accent: string;
   titleColor: string;
   subColor: string;
 }
 
+/** 风格 B · 画册杂志低饱和纸感色盘 */
 const PALETTES: CoverPalette[] = [
-  { bg: '#2c4257', spine: '#223547', accent: '#c9a875', titleColor: '#f5f2eb', subColor: '#b7c7d6' },
-  { bg: '#3e5446', spine: '#304337', accent: '#d2b48c', titleColor: '#f4f2ec', subColor: '#bfd0c4' },
-  { bg: '#5a3d3b', spine: '#472f2d', accent: '#dec29b', titleColor: '#f7f3ed', subColor: '#d7c0bd' },
-  { bg: '#45435b', spine: '#353348', accent: '#d0b98e', titleColor: '#f4f3f7', subColor: '#c3c1d4' },
-  { bg: '#5c4b36', spine: '#483a28', accent: '#e0c69a', titleColor: '#f8f4ec', subColor: '#d6c6b2' },
-  { bg: '#2f4f53', spine: '#243e42', accent: '#d5b98b', titleColor: '#f2f6f6', subColor: '#b4cdd0' },
-  { bg: '#4b4e54', spine: '#3b3e43', accent: '#c8b698', titleColor: '#f5f5f4', subColor: '#c4c7cc' },
-  { bg: '#4f3b4d', spine: '#3d2c3b', accent: '#dbc09c', titleColor: '#f7f3f6', subColor: '#d2bfd0' },
+  { page: '#f4f3ef', card: '#ffffff', border: '#deddd7', accent: '#161615', titleColor: '#161615', subColor: '#76766f' },
+  { page: '#ece8df', card: '#f8f5ee', border: '#d8d0c0', accent: '#5a432f', titleColor: '#251f18', subColor: '#7a6b58' },
+  { page: '#e8eceb', card: '#f6f8f7', border: '#cfd8d5', accent: '#354b47', titleColor: '#1b2624', subColor: '#667673' },
+  { page: '#eceef2', card: '#f8f9fb', border: '#d4d8e0', accent: '#2f3d52', titleColor: '#1a202b', subColor: '#68707d' },
+  { page: '#1c1d1f', card: '#232528', border: '#36393e', accent: '#dcd9cf', titleColor: '#f1f0eb', subColor: '#9b9b94' },
+  { page: '#f1ebe8', card: '#fbf8f6', border: '#dfd3cd', accent: '#75443a', titleColor: '#281d1a', subColor: '#7d6862' },
 ];
 
 function hashTitle(text: string): number {
@@ -37,7 +37,7 @@ function escapeXml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function wrapTitleLines(title: string, maxCharsPerLine = 9, maxLines = 3): string[] {
+function wrapTitleLines(title: string, maxCharsPerLine = 8, maxLines = 3): string[] {
   const clean = title.trim() || '未命名书籍';
   const lines: string[] = [];
   let current = '';
@@ -76,27 +76,26 @@ export function generateBookCover(
   const safeAuthor = escapeXml((author || '未知作者').slice(0, 18));
   const badge = format.toUpperCase();
 
-  const startY = lines.length === 1 ? 185 : lines.length === 2 ? 168 : 150;
+  const startY = lines.length === 1 ? 206 : lines.length === 2 ? 190 : 174;
   const lineHeight = 36;
   const titleSvg = lines
     .map(
       (line, idx) =>
-        `<text x="165" y="${startY + idx * lineHeight}" text-anchor="middle" fill="${palette.titleColor}" font-size="24" font-weight="600" font-family="'Songti SC','Noto Serif SC','PingFang SC',serif">${escapeXml(line)}</text>`,
+        `<text x="150" y="${startY + idx * lineHeight}" text-anchor="middle" fill="${palette.titleColor}" font-size="23" font-weight="600" letter-spacing="2" font-family="'Songti SC','Noto Serif SC','PingFang SC',serif">${escapeXml(line)}</text>`,
     )
     .join('');
 
   const svg = [
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 420" width="300" height="420">',
-    `<rect width="300" height="420" rx="8" fill="${palette.bg}"/>`,
-    `<rect x="0" y="0" width="24" height="420" rx="4" fill="${palette.spine}"/>`,
-    `<line x1="25" y1="0" x2="25" y2="420" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>`,
-    `<rect x="44" y="34" width="230" height="352" rx="4" fill="none" stroke="${palette.accent}" stroke-opacity="0.38" stroke-width="1.2"/>`,
-    `<rect x="206" y="48" width="54" height="22" rx="11" fill="rgba(255,255,255,0.12)"/>`,
-    `<text x="233" y="63" text-anchor="middle" fill="${palette.accent}" font-size="11" font-weight="600" letter-spacing="1" font-family="-apple-system,BlinkMacSystemFont,sans-serif">${badge}</text>`,
-    `<line x1="125" y1="112" x2="205" y2="112" stroke="${palette.accent}" stroke-opacity="0.65" stroke-width="1.5"/>`,
+    `<rect width="300" height="420" fill="${palette.page}"/>`,
+    `<rect x="18" y="18" width="264" height="384" fill="${palette.card}" stroke="${palette.border}" stroke-width="1.2"/>`,
+    `<text x="36" y="50" fill="${palette.subColor}" font-size="10" font-weight="600" letter-spacing="2.2" font-family="-apple-system,BlinkMacSystemFont,sans-serif">SUJIAN</text>`,
+    `<text x="264" y="50" text-anchor="end" fill="${palette.subColor}" font-size="10" font-weight="600" letter-spacing="2" font-family="-apple-system,BlinkMacSystemFont,sans-serif">${badge}</text>`,
+    `<line x1="36" y1="64" x2="264" y2="64" stroke="${palette.border}" stroke-width="1"/>`,
+    `<rect x="134" y="106" width="32" height="2" fill="${palette.accent}"/>`,
     titleSvg,
-    `<line x1="138" y1="286" x2="192" y2="286" stroke="${palette.accent}" stroke-opacity="0.5" stroke-width="1"/>`,
-    `<text x="165" y="334" text-anchor="middle" fill="${palette.subColor}" font-size="14" font-family="'PingFang SC',sans-serif">${safeAuthor}</text>`,
+    `<line x1="36" y1="342" x2="264" y2="342" stroke="${palette.border}" stroke-width="1"/>`,
+    `<text x="150" y="372" text-anchor="middle" fill="${palette.subColor}" font-size="12" letter-spacing="1" font-family="'PingFang SC',sans-serif">${safeAuthor}</text>`,
     '</svg>',
   ].join('');
 

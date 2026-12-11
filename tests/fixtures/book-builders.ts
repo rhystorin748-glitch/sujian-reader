@@ -288,6 +288,49 @@ export async function buildDrmEpubSample(): Promise<ArrayBuffer> {
   ]);
 }
 
+export async function buildRichTableEpubSample(): Promise<ArrayBuffer> {
+  const containerXml = `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>`;
+
+  const opfXml = `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>表格与代码样本</dc:title>
+    <dc:creator>排版测试</dc:creator>
+  </metadata>
+  <manifest>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine>
+    <itemref idref="ch1"/>
+  </spine>
+</package>`;
+
+  const ch1 = `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+  <body>
+    <h1>第一章 参数对照</h1>
+    <p>这一句是普通的开场导语，用来引出下方的数据表格。</p>
+    <table>
+      <tr><th>指标</th><th>说明</th></tr>
+      <tr><td>画幅比例</td><td>3:4 画册留白</td></tr>
+    </table>
+    <pre><code>const mode = 'cards';</code></pre>
+  </body>
+</html>`;
+
+  return buildZip([
+    { name: 'mimetype', content: 'application/epub+zip', compress: false },
+    { name: 'META-INF/container.xml', content: containerXml, compress: true },
+    { name: 'OEBPS/content.opf', content: opfXml, compress: true },
+    { name: 'OEBPS/ch1.xhtml', content: ch1, compress: true },
+  ]);
+}
+
 /**
  * 模拟真实世界中常见的复杂 EPUB：
  * - 带 ./ 前导 ZIP 路径与文件末尾冗余空字节

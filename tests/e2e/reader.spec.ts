@@ -6,6 +6,7 @@ import {
   buildEpub3Sample,
   buildFlatComicSample,
   buildMultiChapterComicSample,
+  buildRichTableEpubSample,
 } from '../fixtures/book-builders.js';
 
 type FilePayload = Parameters<ReturnType<typeof test.info>['attach']>[1];
@@ -52,10 +53,17 @@ function makeLongTxtBuffer(): UploadBuffer {
   return toUploadBuffer(new TextEncoder().encode(fullText));
 }
 
+async function disableAutoSampleSeeding(page: import('@playwright/test').Page): Promise<void> {
+  await page.addInitScript(() => {
+    window.localStorage.setItem('local-ebook-reader:samples-seeded:v1', '1');
+  });
+}
+
 test.describe('本地 Web 电子书阅读器端到端验收', () => {
   test('完整闭环：导入 EPUB/TXT、滚动与分页阅读、目录/书签、主题与排版持久化、自动续读、排序与级联删除', async ({
     page,
   }) => {
+    await disableAutoSampleSeeding(page);
     const epub2Buf = toUploadBuffer(await buildEpub2Sample());
     const epub3Buf = toUploadBuffer(await buildEpub3Sample());
     const txtBuf = makeLongTxtBuffer();
@@ -105,9 +113,10 @@ test.describe('本地 Web 电子书阅读器端到端验收', () => {
     await expect(cards).toHaveCount(3);
     await expect(grid).toContainText('星河手记');
 
-    // 3. 打开 EPUB 2《山林旧事》，验证正文、插图加载且 XSS 未执行
+    // 3. 打开 EPUB 2《山林旧事》，切换到滚动模式验证正文、插图加载且 XSS 未执行
     await cards.filter({ hasText: '山林旧事' }).click();
     await expect(page.getByTestId('reader-page')).toBeVisible();
+    await page.getByTestId('reader-mode-scroll').click();
     await expect(page.getByTestId('reader-book-title')).toHaveText('山林旧事');
     await expect(page.getByTestId('reader-article')).toContainText('山间薄雾缓缓散开');
 
@@ -233,6 +242,7 @@ test.describe('本地 Web 电子书阅读器端到端验收', () => {
   test('异常与交互边界：DRM 加密 EPUB 友好拒绝、分页左右区域点击与中间切换沉浸栏', async ({
     page,
   }) => {
+    await disableAutoSampleSeeding(page);
     const drmBuf = toUploadBuffer(await buildDrmEpubSample());
     const txtBuf = makeLongTxtBuffer();
 
@@ -287,6 +297,7 @@ test.describe('本地 Web 电子书阅读器端到端验收', () => {
   test('数据备份与恢复：导出 JSON、清库重导后按书籍指纹自动还原进度/书签/主题', async ({
     page,
   }) => {
+    await disableAutoSampleSeeding(page);
     // 记录最近一次下载的 JSON Blob 文本，同时保持真实浏览器下载行为
     await page.addInitScript(() => {
       const origCreate = URL.createObjectURL.bind(URL);
@@ -315,6 +326,7 @@ test.describe('本地 Web 电子书阅读器端到端验收', () => {
 
     await page.getByTestId('book-card').first().click();
     await expect(page.getByTestId('reader-page')).toBeVisible();
+    await page.getByTestId('reader-mode-scroll').click();
 
     // 跳转到第二章并添加书签、切换为夜间主题
     await page.getByTestId('reader-toc-btn').click();
@@ -407,6 +419,7 @@ test.describe('本地 Web 电子书阅读器端到端验收', () => {
     page,
     request,
   }) => {
+    await disableAutoSampleSeeding(page);
     const complexEpubBuf = toUploadBuffer(await buildComplexRealWorldEpubSample());
 
     await page.goto('/');
@@ -452,6 +465,7 @@ test.describe('本地 Web 电子书阅读器端到端验收', () => {
 
     await page.getByTestId('book-card').first().click();
     await expect(page.getByTestId('reader-page')).toBeVisible();
+    await page.getByTestId('reader-mode-scroll').click();
 
     // 封面页 SVG <image> 具备正常非零渲染尺寸
     const svgImageBox = await page.locator('.reader-article svg image').boundingBox();
@@ -480,6 +494,7 @@ test.describe('本地 Web 电子书阅读器端到端验收', () => {
   test('漫画导入与阅读全链路：CBZ/ZIP 导入、书架筛选、条漫与单页 RTL 翻页、目录跳话、书签与刷新恢复', async ({
     page,
   }) => {
+    await disableAutoSampleSeeding(page);
     const multiComicBuf = toUploadBuffer(await buildMultiChapterComicSample());
     const flatComicBuf = toUploadBuffer(await buildFlatComicSample());
     const txtBuf = makeLongTxtBuffer();
@@ -584,6 +599,7 @@ test.describe('本地 Web 电子书阅读器端到端验收', () => {
   test('阅读页底部可拖动进度条：电子书跨章定位/预览气泡/上下章切换、分页拖动及漫画进度拖动', async ({
     page,
   }) => {
+    await disableAutoSampleSeeding(page);
     const txtBuf = makeLongTxtBuffer();
     const multiComicBuf = toUploadBuffer(await buildMultiChapterComicSample());
 
@@ -678,6 +694,7 @@ test.describe('本地 Web 电子书阅读器端到端验收', () => {
   test('书架搜索、排序持久化与重复导入处理（跳过 / 替换保留进度 / 保留两份 / 批量同处理）', async ({
     page,
   }) => {
+    await disableAutoSampleSeeding(page);
     const epub2Buf = toUploadBuffer(await buildEpub2Sample());
     const txtBuf = makeLongTxtBuffer();
     const multiComicBuf = toUploadBuffer(await buildMultiChapterComicSample());
@@ -799,5 +816,124 @@ test.describe('本地 Web 电子书阅读器端到端验收', () => {
     await page.getByTestId('duplicate-skip').click();
     await expect(page.getByTestId('duplicate-modal')).toBeHidden();
     await expect(page.getByTestId('book-card')).toHaveCount(4);
+  });
+
+  test('开箱体验样本与「一笺一读」轻笺卡片全链路：默认轻笺、翻卡计数、导出 PNG、跨章预览与样本生命周期', async ({
+    page,
+  }) => {
+    // 1. 全新访客直接打开首页，无需准备本地文件即展示 2 本原创体验样本
+    await page.goto('/');
+    const cards = page.getByTestId('book-card');
+    await expect(cards).toHaveCount(2);
+    await expect(page.getByTestId('book-grid')).toContainText('窗边三刻');
+    await expect(page.getByTestId('book-grid')).toContainText('山风散步');
+
+    // 2. 点开《窗边三刻》，验证新用户默认进入轻笺卡片模式
+    await cards.filter({ hasText: '窗边三刻' }).click();
+    await expect(page.getByTestId('card-viewport')).toBeVisible();
+    await expect(page.getByTestId('reader-mode-cards')).toHaveClass(/is-active/);
+    await expect(page.getByTestId('card-counter')).toContainText('NO. 01 /');
+    await expect(page.getByTestId('daily-reading-counter')).toContainText('今日轻读 1 / 10 笺');
+
+    // 3. 翻卡（按钮 + 键盘）并验证今日轻读计数去重递增
+    await page.getByTestId('card-next-btn').click();
+    await expect(page.getByTestId('card-counter')).toContainText('NO. 02 /');
+    await expect(page.getByTestId('daily-reading-counter')).toContainText('今日轻读 2 / 10 笺');
+
+    // 回翻第 1 张不应重复增加计数
+    await page.keyboard.press('ArrowLeft');
+    await expect(page.getByTestId('card-counter')).toContainText('NO. 01 /');
+    await expect(page.getByTestId('daily-reading-counter')).toContainText('今日轻读 2 / 10 笺');
+
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    await expect(page.getByTestId('daily-reading-counter')).toContainText('今日轻读 3 / 10 笺');
+
+    // 4. 点击「保存卡片」验证导出画册风 PNG 文件
+    const downloadPromise = page.waitForEvent('download');
+    await page.getByTestId('card-export-btn').click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toMatch(/^sujian-窗边三刻-no\d+\.png$/);
+
+    // 5. 拖动底部进度条至未访问的第三章：预览气泡回退显示「本章 XX%」，松手后跳章显示精确「第 X / N 笺」
+    const slider = page.getByTestId('reader-progress-slider');
+    await slider.evaluate((el: HTMLInputElement) => {
+      el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      el.value = '900';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await expect(page.getByTestId('reader-progress-preview')).toContainText('第三刻 · 晚风与灯火');
+    await expect(page.getByTestId('reader-progress-preview')).toContainText('本章');
+
+    await slider.evaluate((el: HTMLInputElement) => {
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    });
+    await expect(page.getByTestId('reader-chapter-title')).toHaveText('第三刻 · 晚风与灯火');
+    await expect(page.getByTestId('reader-chapter-progress')).toContainText('笺');
+
+    // 6. 顶栏三态模式互切：轻笺 -> 滚动 -> 分页 -> 轻笺，刷新页面保持模式与章节
+    await page.getByTestId('reader-mode-scroll').click();
+    await expect(page.getByTestId('scroll-viewport')).toBeVisible();
+    await page.getByTestId('reader-mode-paginated').click();
+    await expect(page.getByTestId('paged-viewport')).toBeVisible();
+    await page.getByTestId('reader-mode-cards').click();
+    await expect(page.getByTestId('card-viewport')).toBeVisible();
+
+    await page.waitForTimeout(350);
+    await page.reload();
+    await expect(page.getByTestId('card-viewport')).toBeVisible();
+    await expect(page.getByTestId('reader-chapter-title')).toHaveText('第三刻 · 晚风与灯火');
+
+    // 7. 返回书架打开内置漫画样本《山风散步》，验证 6 页 Canvas 生成插画真实可渲染
+    await page.getByTestId('reader-back-btn').click();
+    await page.getByTestId('book-card').filter({ hasText: '山风散步' }).click();
+    await expect(page.getByTestId('comic-strip-container')).toBeVisible();
+    const sampleComicImg = page.getByTestId('comic-page-img').first();
+    await expect(sampleComicImg).toHaveJSProperty('complete', true);
+    const w = await sampleComicImg.evaluate((el: HTMLImageElement) => el.naturalWidth);
+    expect(w).toBeGreaterThan(100);
+
+    // 8. 返回书架删除全部 2 本样本，刷新后不强制复生；点击「载入体验样本」可一键恢复
+    await page.getByTestId('reader-back-btn').click();
+    for (let i = 0; i < 2; i++) {
+      await page.getByTestId('book-delete-btn').first().click();
+      await page.getByTestId('confirm-ok').click();
+    }
+    await expect(page.getByTestId('empty-bookshelf')).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByTestId('empty-bookshelf')).toBeVisible();
+
+    await page.getByTestId('empty-load-samples-btn').click();
+    await expect(page.getByTestId('book-card')).toHaveCount(2);
+  });
+
+  test('轻笺模式复杂排版卡片保护：表格/代码块隐藏导出按钮并支持一键切至滚动查看', async ({
+    page,
+  }) => {
+    await disableAutoSampleSeeding(page);
+    const richEpubBuf = toUploadBuffer(await buildRichTableEpubSample());
+
+    await page.goto('/');
+    await page.getByTestId('book-file-input').setInputFiles([
+      {
+        name: '表格与代码样本.epub',
+        mimeType: 'application/epub+zip',
+        buffer: richEpubBuf,
+      },
+    ]);
+    await page.getByTestId('book-card').first().click();
+    await expect(page.getByTestId('card-viewport')).toBeVisible();
+    // 第一张是普通文本卡，应可见保存卡片按钮
+    await expect(page.getByTestId('card-export-btn')).toBeVisible();
+
+    // 翻到下一张表格 rich 卡片：隐藏保存卡片按钮、显示切至滚动按钮并可一键切换
+    await page.getByTestId('card-next-btn').click();
+    await expect(page.getByTestId('card-export-btn')).toHaveCount(0);
+    await expect(page.getByTestId('card-switch-scroll-btn')).toBeVisible();
+    await page.getByTestId('card-switch-scroll-btn').click();
+    await expect(page.getByTestId('scroll-viewport')).toBeVisible();
+    await expect(page.getByTestId('reader-article')).toContainText('3:4 画册留白');
   });
 });

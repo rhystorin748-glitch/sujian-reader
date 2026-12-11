@@ -1,71 +1,74 @@
 :root,
 :root[data-theme='light'] {
-  --bg-page: #f7f7f5;
+  --bg-page: #f7f7f4;
+  --bg-app: #f7f7f4;
   --bg-surface: #ffffff;
-  --bg-surface-muted: #f0f1ee;
+  --bg-surface-muted: #f0f0eb;
   --bg-elevated: #ffffff;
-  --bg-backdrop: rgba(15, 23, 42, 0.35);
-  --text-primary: #1f2328;
-  --text-secondary: #59636e;
-  --text-tertiary: #848d97;
-  --border-subtle: #e5e7eb;
-  --border-strong: #d0d7de;
-  --accent: #2f5d8c;
-  --accent-hover: #254b72;
-  --accent-soft: rgba(47, 93, 140, 0.1);
-  --danger: #c93c37;
-  --danger-hover: #a82e2a;
-  --danger-soft: rgba(201, 60, 55, 0.1);
-  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
-  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
-  --shadow-lg: 0 16px 40px rgba(15, 23, 42, 0.14);
-  --cover-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
+  --bg-backdrop: rgba(20, 20, 19, 0.32);
+  --text-primary: #161615;
+  --text-secondary: #62625d;
+  --text-tertiary: #8f8f89;
+  --border-subtle: #e4e4de;
+  --border-strong: #c8c8c0;
+  --accent: #161615;
+  --accent-hover: #30302e;
+  --accent-soft: rgba(22, 22, 21, 0.06);
+  --danger: #b83b36;
+  --danger-hover: #972d29;
+  --danger-soft: rgba(184, 59, 54, 0.09);
+  --shadow-sm: 0 1px 2px rgba(22, 22, 21, 0.04);
+  --shadow-md: 0 8px 24px rgba(22, 22, 21, 0.06);
+  --shadow-lg: 0 18px 42px rgba(22, 22, 21, 0.12);
+  --cover-shadow: 0 4px 14px rgba(22, 22, 21, 0.08);
 }
 
 :root[data-theme='sepia'] {
-  --bg-page: #ede4cf;
-  --bg-surface: #f6efe0;
-  --bg-surface-muted: #e6dac0;
-  --bg-elevated: #faf4e7;
-  --bg-backdrop: rgba(45, 34, 20, 0.42);
-  --text-primary: #3a2e21;
-  --text-secondary: #6e5c47;
-  --text-tertiary: #948169;
-  --border-subtle: #dfd2b6;
-  --border-strong: #cbbba0;
-  --accent: #8c5a2b;
-  --accent-hover: #714720;
-  --accent-soft: rgba(140, 90, 43, 0.12);
-  --danger: #b53d2e;
-  --danger-hover: #932e21;
-  --danger-soft: rgba(181, 61, 46, 0.12);
-  --shadow-sm: 0 1px 2px rgba(58, 46, 33, 0.06);
-  --shadow-md: 0 8px 24px rgba(58, 46, 33, 0.1);
-  --shadow-lg: 0 16px 40px rgba(58, 46, 33, 0.16);
-  --cover-shadow: 0 6px 18px rgba(58, 46, 33, 0.15);
+  --bg-page: #f1ece1;
+  --bg-app: #f1ece1;
+  --bg-surface: #faf6ee;
+  --bg-surface-muted: #e7dfd0;
+  --bg-elevated: #fdfaf3;
+  --bg-backdrop: rgba(38, 32, 24, 0.38);
+  --text-primary: #262018;
+  --text-secondary: #685b4a;
+  --text-tertiary: #928470;
+  --border-subtle: #ddd4c3;
+  --border-strong: #c4b8a2;
+  --accent: #4c3724;
+  --accent-hover: #352517;
+  --accent-soft: rgba(76, 55, 36, 0.09);
+  --danger: #ad3a2c;
+  --danger-hover: #8b2b20;
+  --danger-soft: rgba(173, 58, 44, 0.1);
+  --shadow-sm: 0 1px 2px rgba(38, 32, 24, 0.05);
+  --shadow-md: 0 8px 24px rgba(38, 32, 24, 0.08);
+  --shadow-lg: 0 18px 42px rgba(38, 32, 24, 0.14);
+  --cover-shadow: 0 4px 14px rgba(38, 32, 24, 0.1);
 }
 
 :root[data-theme='dark'] {
-  --bg-page: #131519;
-  --bg-surface: #1b1e24;
-  --bg-surface-muted: #242932;
-  --bg-elevated: #22262e;
-  --bg-backdrop: rgba(0, 0, 0, 0.62);
-  --text-primary: #d8dce3;
-  --text-secondary: #98a1b0;
-  --text-tertiary: #6e7787;
-  --border-subtle: #2b313c;
-  --border-strong: #3b4352;
-  --accent: #7aa8e8;
-  --accent-hover: #96bdf0;
-  --accent-soft: rgba(122, 168, 232, 0.15);
-  --danger: #e26d68;
-  --danger-hover: #ec8782;
-  --danger-soft: rgba(226, 109, 104, 0.16);
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.36);
-  --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.5);
-  --cover-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  --bg-page: #111213;
+  --bg-app: #111213;
+  --bg-surface: #181a1c;
+  --bg-surface-muted: #212427;
+  --bg-elevated: #1c1f22;
+  --bg-backdrop: rgba(0, 0, 0, 0.64);
+  --text-primary: #e4e4e0;
+  --text-secondary: #9a9a93;
+  --text-tertiary: #6d6f6a;
+  --border-subtle: #2a2d30;
+  --border-strong: #3d4146;
+  --accent: #dcdcd4;
+  --accent-hover: #f2f2ec;
+  --accent-soft: rgba(220, 220, 212, 0.11);
+  --danger: #df6c67;
+  --danger-hover: #ea8580;
+  --danger-soft: rgba(223, 108, 103, 0.15);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.32);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.38);
+  --shadow-lg: 0 18px 42px rgba(0, 0, 0, 0.52);
+  --cover-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
 }
 
 :root {
@@ -76,11 +79,11 @@
   --reader-font-size: 18px;
   --reader-line-height: 1.8;
   --reader-content-width: 760px;
-  --reader-font-family: var(--font-system);
+  --reader-font-family: var(--font-serif);
 
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
   --transition-fast: 150ms ease;
   --transition-normal: 220ms ease;
 }
