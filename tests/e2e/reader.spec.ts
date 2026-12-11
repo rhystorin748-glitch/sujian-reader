@@ -292,6 +292,14 @@ test.describe('本地 Web 电子书阅读器端到端验收', () => {
     // 点击左侧 30% 区域翻回上一页
     await page.mouse.click(box!.x + box!.width * 0.15, box!.y + box!.height * 0.5);
     await expect(page.getByTestId('reader-chapter-progress')).toHaveText(initialPageStatus!);
+
+    // 分页模式鼠标滚轮向下翻到下一页，冷却后向上翻回上一页
+    await page.mouse.move(box!.x + box!.width * 0.5, box!.y + box!.height * 0.5);
+    await page.mouse.wheel(0, 120);
+    await expect(page.getByTestId('reader-chapter-progress')).not.toHaveText(initialPageStatus!);
+    await page.waitForTimeout(300);
+    await page.mouse.wheel(0, -120);
+    await expect(page.getByTestId('reader-chapter-progress')).toHaveText(initialPageStatus!);
   });
 
   test('数据备份与恢复：导出 JSON、清库重导后按书籍指纹自动还原进度/书签/主题', async ({
@@ -835,7 +843,7 @@ test.describe('本地 Web 电子书阅读器端到端验收', () => {
     await expect(page.getByTestId('card-counter')).toContainText('NO. 01 /');
     await expect(page.getByTestId('daily-reading-counter')).toContainText('今日轻读 1 / 10 笺');
 
-    // 3. 翻卡（按钮 + 键盘）并验证今日轻读计数去重递增
+    // 3. 翻卡（按钮 + 键盘 + 鼠标滚轮）并验证今日轻读计数去重递增
     await page.getByTestId('card-next-btn').click();
     await expect(page.getByTestId('card-counter')).toContainText('NO. 02 /');
     await expect(page.getByTestId('daily-reading-counter')).toContainText('今日轻读 2 / 10 笺');
@@ -844,6 +852,16 @@ test.describe('本地 Web 电子书阅读器端到端验收', () => {
     await page.keyboard.press('ArrowLeft');
     await expect(page.getByTestId('card-counter')).toContainText('NO. 01 /');
     await expect(page.getByTestId('daily-reading-counter')).toContainText('今日轻读 2 / 10 笺');
+
+    // 轻笺模式鼠标滚轮向下翻下一笺，等待冷却后向上翻回上一笺
+    const cardBox = await page.getByTestId('card-viewport').boundingBox();
+    expect(cardBox).not.toBeNull();
+    await page.mouse.move(cardBox!.x + cardBox!.width / 2, cardBox!.y + cardBox!.height / 2);
+    await page.mouse.wheel(0, 120);
+    await expect(page.getByTestId('card-counter')).toContainText('NO. 02 /');
+    await page.waitForTimeout(300);
+    await page.mouse.wheel(0, -120);
+    await expect(page.getByTestId('card-counter')).toContainText('NO. 01 /');
 
     await page.keyboard.press('ArrowRight');
     await page.keyboard.press('ArrowRight');

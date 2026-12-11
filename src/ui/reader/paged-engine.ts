@@ -1,4 +1,5 @@
 import { clampRatio, pageIndexToRatio, ratioToPageIndex } from '../../core/progress.js';
+import { WheelPager } from './wheel-pager.js';
 
 export interface PagedRenderParams {
   html: string;
@@ -36,6 +37,7 @@ export class PagedEngine {
   private pointerDownPos: { x: number; y: number; pointerType: string } | null = null;
   private suppressNextClick = false;
   private resizeObserver: ResizeObserver | null = null;
+  private readonly wheelPager: WheelPager;
 
   constructor(container: HTMLElement, callbacks: PagedEngineCallbacks) {
     this.callbacks = callbacks;
@@ -83,9 +85,15 @@ export class PagedEngine {
     container.innerHTML = '';
     container.appendChild(this.viewport);
 
+    this.wheelPager = new WheelPager({
+      onNext: () => this.nextPage(),
+      onPrev: () => this.prevPage(),
+    });
+
     this.viewport.addEventListener('pointerdown', this.handlePointerDown);
     this.viewport.addEventListener('pointerup', this.handlePointerUp);
     this.viewport.addEventListener('click', this.handleViewportClick);
+    this.viewport.addEventListener('wheel', this.handleWheel, { passive: false });
 
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => {
@@ -96,6 +104,7 @@ export class PagedEngine {
   }
 
   renderChapter(params: PagedRenderParams): void {
+    this.wheelPager.reset();
     this.article.innerHTML = params.html;
     this.currentRatio = clampRatio(params.initialRatio);
 
@@ -186,6 +195,7 @@ export class PagedEngine {
     this.viewport.removeEventListener('pointerdown', this.handlePointerDown);
     this.viewport.removeEventListener('pointerup', this.handlePointerUp);
     this.viewport.removeEventListener('click', this.handleViewportClick);
+    this.viewport.removeEventListener('wheel', this.handleWheel);
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
   }
@@ -237,6 +247,10 @@ export class PagedEngine {
     if (byId) return byId;
     return this.article.querySelector(`a[name="${CSS.escape(anchor)}"]`);
   }
+
+  private readonly handleWheel = (event: WheelEvent): void => {
+    this.wheelPager.handleWheel(event);
+  };
 
   private readonly handlePointerDown = (event: PointerEvent): void => {
     this.pointerDownPos = {

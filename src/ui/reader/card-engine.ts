@@ -1,5 +1,6 @@
 import { splitChapterHtmlToCards, type ReadingCard } from '../../core/card-splitter.js';
 import { clampRatio, pageIndexToRatio, ratioToPageIndex } from '../../core/progress.js';
+import { canElementConsumeWheel, WheelPager } from './wheel-pager.js';
 
 export interface CardRenderParams {
   html: string;
@@ -52,6 +53,7 @@ export class CardEngine {
   private pointerDownPos: { x: number; y: number; pointerType: string } | null = null;
   private suppressNextClick = false;
   private animTimer: number | null = null;
+  private readonly wheelPager: WheelPager;
 
   constructor(container: HTMLElement, callbacks: CardEngineCallbacks) {
     this.callbacks = callbacks;
@@ -127,13 +129,32 @@ export class CardEngine {
     container.innerHTML = '';
     container.appendChild(this.viewport);
 
+    this.wheelPager = new WheelPager({
+      onNext: () => this.nextCard(),
+      onPrev: () => this.prevCard(),
+      shouldAllowNativeScroll: (event, axis, delta) => {
+        const target = event.target as HTMLElement | null;
+        if (!target) return false;
+        const richWrap = target.closest('.editorial-card-rich') as HTMLElement | null;
+        if (richWrap && canElementConsumeWheel(richWrap, axis, delta)) {
+          return true;
+        }
+        if (axis === 'y' && this.bodyEl.contains(target)) {
+          return canElementConsumeWheel(this.bodyEl, 'y', delta);
+        }
+        return false;
+      },
+    });
+
     this.viewport.addEventListener('pointerdown', this.handlePointerDown);
     this.viewport.addEventListener('pointerup', this.handlePointerUp);
     this.viewport.addEventListener('pointercancel', this.handlePointerCancel);
     this.viewport.addEventListener('click', this.handleViewportClick);
+    this.viewport.addEventListener('wheel', this.handleWheel, { passive: false });
   }
 
   renderChapter(params: CardRenderParams): number {
+    this.wheelPager.reset();
     this.cards = splitChapterHtmlToCards(params.html);
     this.bookNameEl.textContent = params.bookTitle;
     this.chapterNameEl.textContent = params.chapterTitle;
@@ -222,6 +243,7 @@ export class CardEngine {
     this.viewport.removeEventListener('pointerup', this.handlePointerUp);
     this.viewport.removeEventListener('pointercancel', this.handlePointerCancel);
     this.viewport.removeEventListener('click', this.handleViewportClick);
+    this.viewport.removeEventListener('wheel', this.handleWheel);
   }
 
   private showCard(
@@ -329,6 +351,10 @@ export class CardEngine {
       this.callbacks.onCardChange(this.currentRatio, clamped, total);
     }
   }
+
+  private readonly handleWheel = (event: WheelEvent): void => {
+    this.wheelPager.handleWheel(event);
+  };
 
   private readonly handlePointerDown = (event: PointerEvent): void => {
     this.suppressNextClick = false;
