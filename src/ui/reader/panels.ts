@@ -315,8 +315,9 @@ export class ReaderPanels {
       this.buildSegmentedGroup<ReadingMode>(
         '阅读模式',
         [
-          { value: 'scroll', label: '滚动模式', testId: 'mode-scroll' },
-          { value: 'paginated', label: '分页模式', testId: 'mode-paginated' },
+          { value: 'cards', label: '轻笺', testId: 'mode-cards' },
+          { value: 'scroll', label: '滚动', testId: 'mode-scroll' },
+          { value: 'paginated', label: '分页', testId: 'mode-paginated' },
         ],
         settings.mode,
         (mode) => this.callbacks.onUpdateSettings({ mode }),

@@ -1,4 +1,11 @@
-import type { Bookmark, ParsedBook, ParsedComic, ReaderSettings } from '../../types/index.js';
+import type {
+  Bookmark,
+  ParsedBook,
+  ParsedComic,
+  ReaderSettings,
+  ReadingMode,
+} from '../../types/index.js';
+import { exportReadingCardPng } from '../../core/card-exporter.js';
 import { parseComic } from '../../core/comic-parser.js';
 import { parseEpub } from '../../core/epub-parser.js';
 import {
@@ -19,6 +26,7 @@ import {
   saveProgress,
   touchBookLastRead,
 } from '../../storage/book-store.js';
+import { loadDailyReadingState, recordDailyCardView } from '../../storage/daily-reading-store.js';
 import {
   applySettingsToDocument,
   loadSettings,
@@ -26,6 +34,7 @@ import {
 } from '../../storage/settings-store.js';
 import { showToast } from '../components/toast.js';
 import { navigateToBookshelf } from '../router.js';
+import { CardEngine } from './card-engine.js';
 import { ComicEngine } from './comic-engine.js';
 import { PagedEngine } from './paged-engine.js';
 import { ReaderPanels } from './panels.js';
@@ -42,7 +51,10 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
   let disposed = false;
   let parsedBook: ParsedBook | null = null;
   let parsedComic: ParsedComic | null = null;
+  let currentBookTitle = '';
+  let currentBookAuthor = '';
   let chapterCharCounts: number[] = [];
+  const chapterCardCounts = new Map<number, number>();
   let settings: ReaderSettings = loadSettings();
   let bookmarks: Bookmark[] = [];
 
@@ -50,6 +62,7 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
   let currentChapterRatio = 0;
   let currentBookPercent = 0;
 
+  let cardEngine: CardEngine | null = null;
   let scrollEngine: ScrollEngine | null = null;
   let pagedEngine: PagedEngine | null = null;
   let comicEngine: ComicEngine | null = null;
@@ -111,6 +124,35 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
   const topActions = document.createElement('div');
   topActions.className = 'reader-topbar-actions';
 
+  const modeSwitcher = document.createElement('div');
+  modeSwitcher.className = 'reader-mode-switcher';
+  modeSwitcher.setAttribute('role', 'tablist');
+  modeSwitcher.setAttribute('aria-label', '快捷切换阅读模式');
+  modeSwitcher.dataset.testid = 'reader-mode-switcher';
+  modeSwitcher.hidden = true;
+
+  const modeOptions: { mode: ReadingMode; label: string; testId: string }[] = [
+    { mode: 'cards', label: '轻笺', testId: 'reader-mode-cards' },
+    { mode: 'scroll', label: '滚动', testId: 'reader-mode-scroll' },
+    { mode: 'paginated', label: '分页', testId: 'reader-mode-paginated' },
+  ];
+  const modeButtons = new Map<ReadingMode, HTMLButtonElement>();
+  for (const opt of modeOptions) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'reader-mode-pill';
+    btn.textContent = opt.label;
+    btn.setAttribute('role', 'tab');
+    btn.dataset.testid = opt.testId;
+    btn.addEventListener('click', () => {
+      if (settings.mode !== opt.mode) {
+        applySettingsPatch({ mode: opt.mode });
+      }
+    });
+    modeButtons.set(opt.mode, btn);
+    modeSwitcher.appendChild(btn);
+  }
+
   const tocBtn = document.createElement('button');
   tocBtn.type = 'button';
   tocBtn.className = 'reader-action-btn';
@@ -135,7 +177,7 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
   settingsBtn.dataset.testid = 'reader-settings-btn';
   settingsBtn.innerHTML = `<span>Aa</span><span class="reader-action-label">排版</span>`;
 
-  topActions.append(tocBtn, quickBookmarkBtn, bookmarksPanelBtn, settingsBtn);
+  topActions.append(modeSwitcher, tocBtn, quickBookmarkBtn, bookmarksPanelBtn, settingsBtn);
   topbar.append(topLeft, topActions);
 
   // Stage
@@ -228,6 +270,13 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
     bookmarksPanelBtn.classList.toggle('is-active', activePanel === 'bookmarks');
     settingsBtn.classList.toggle('is-active', activePanel === 'settings');
 
+    modeSwitcher.hidden = isComicMode() || !parsedBook;
+    for (const [mode, btn] of modeButtons.entries()) {
+      const active = settings.mode === mode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    }
+
     const hasNearby = Boolean(findNearbyBookmark());
     quickBookmarkBtn.classList.toggle('is-active', hasNearby);
     quickBookmarkBtn.innerHTML = hasNearby
@@ -261,6 +310,14 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
         return `${pageLabel} · ${safePercent.toFixed(1)}%`;
       }
       return `${targetTitle} · ${pageLabel} · ${safePercent.toFixed(1)}%`;
+    }
+
+    if (!parsedComic && settings.mode === 'cards') {
+      const knownCardCount = chapterCardCounts.get(target.chapterIndex);
+      if (knownCardCount && knownCardCount > 0) {
+        const cardNum = ratioToPageIndex(target.chapterRatio, knownCardCount) + 1;
+        return `${targetTitle} · 第 ${cardNum} / ${knownCardCount} 笺 · 全书 ${safePercent.toFixed(1)}%`;
+      }
     }
 
     return `${targetTitle} · 本章 ${Math.round(target.chapterRatio * 100)}% · 全书 ${safePercent.toFixed(1)}%`;
@@ -323,12 +380,19 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
     }
 
     const engineStatus =
-      settings.mode === 'paginated'
-        ? pagedEngine?.getStatusText() ?? ''
-        : scrollEngine?.getStatusText() ?? '';
+      settings.mode === 'cards'
+        ? cardEngine?.getStatusText() ?? ''
+        : settings.mode === 'paginated'
+          ? pagedEngine?.getStatusText() ?? ''
+          : scrollEngine?.getStatusText() ?? '';
 
     statusSubProgressEl.textContent = engineStatus;
-    statusModeEl.textContent = settings.mode === 'paginated' ? '分页模式' : '滚动模式';
+    statusModeEl.textContent =
+      settings.mode === 'cards'
+        ? '轻笺模式'
+        : settings.mode === 'paginated'
+          ? '分页模式'
+          : '滚动模式';
     statusTotalPercentEl.textContent = `全书 ${currentBookPercent.toFixed(1)}%`;
     updateToolbarState();
   };
@@ -366,6 +430,9 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
   const getCurrentVisibleExcerpt = (): string => {
     if (isComicMode() && comicEngine) {
       return comicEngine.getVisibleExcerpt();
+    }
+    if (settings.mode === 'cards' && cardEngine) {
+      return cardEngine.getVisibleExcerpt();
     }
     if (settings.mode === 'paginated' && pagedEngine) {
       return pagedEngine.getVisibleExcerpt();
@@ -406,6 +473,8 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
   };
 
   const destroyEngines = () => {
+    cardEngine?.destroy();
+    cardEngine = null;
     scrollEngine?.destroy();
     scrollEngine = null;
     pagedEngine?.destroy();
@@ -457,7 +526,66 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
       });
       return;
     }
-    if (settings.mode === 'paginated') {
+    if (settings.mode === 'cards') {
+      cardEngine = new CardEngine(stage, {
+        onCardChange: (ratio, cardIndex) => {
+          currentChapterRatio = clampRatio(ratio);
+          const daily = recordDailyCardView(`${bookId}:${currentChapterIndex}:${cardIndex}`);
+          cardEngine?.updateDailyProgressText(`今日轻读 ${daily.count} / ${daily.target} 笺`);
+          if (daily.reachedNow) {
+            showToast(`今日已完成 ${daily.target} 笺轻读`);
+          }
+          updateStatusBar();
+          scheduleProgressSave();
+        },
+        onRequestPrevChapter: () => {
+          if (currentChapterIndex > 0) {
+            void renderChapter(currentChapterIndex - 1, 1);
+          } else {
+            showToast('已经是本书第一笺');
+          }
+        },
+        onRequestNextChapter: () => {
+          if (parsedBook && currentChapterIndex < parsedBook.chapters.length - 1) {
+            void renderChapter(currentChapterIndex + 1, 0);
+          } else {
+            showToast('已经读到本书最后一笺');
+          }
+        },
+        onToggleChrome: () => {
+          page.classList.toggle('is-chrome-hidden');
+        },
+        onInternalLink: handleInternalLink,
+        onExportCard: (card, cardIndex, totalCards) => {
+          cardEngine?.setExporting(true);
+          void exportReadingCardPng({
+            card,
+            cardIndex,
+            totalCards,
+            bookTitle: currentBookTitle,
+            author: currentBookAuthor,
+            chapterTitle: getCurrentChapterTitle(),
+            theme: settings.theme,
+          })
+            .then(() => {
+              if (!disposed) showToast('已保存画册卡片');
+            })
+            .catch((err) => {
+              if (!disposed) {
+                showToast(err instanceof Error ? err.message : '保存画册卡片失败', 'error');
+              }
+            })
+            .finally(() => {
+              if (!disposed) cardEngine?.setExporting(false);
+            });
+        },
+        onSwitchToScroll: () => {
+          applySettingsPatch({ mode: 'scroll' });
+        },
+      });
+      const initialDaily = loadDailyReadingState();
+      cardEngine.updateDailyProgressText(`今日轻读 ${initialDaily.count} / ${initialDaily.target} 笺`);
+    } else if (settings.mode === 'paginated') {
       pagedEngine = new PagedEngine(stage, {
         onRatioChange: (ratio) => {
           currentChapterRatio = clampRatio(ratio);
@@ -542,7 +670,17 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
     const html = await chapter.getHtml();
     if (disposed || token !== renderToken) return;
 
-    if (settings.mode === 'paginated') {
+    if (settings.mode === 'cards') {
+      if (!cardEngine) mountActiveEngine();
+      const cardCount = cardEngine!.renderChapter({
+        html,
+        bookTitle: currentBookTitle,
+        chapterTitle: chapter.title,
+        initialRatio: currentChapterRatio,
+        anchor,
+      });
+      chapterCardCounts.set(safeIdx, cardCount);
+    } else if (settings.mode === 'paginated') {
       if (!pagedEngine) mountActiveEngine();
       pagedEngine!.renderChapter({ html, initialRatio: currentChapterRatio, anchor });
     } else {
@@ -558,6 +696,47 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
 
     updateStatusBar();
     persistProgressNow();
+  };
+
+  const applySettingsPatch = (patch: Partial<ReaderSettings>) => {
+    const prevMode = settings.mode;
+    const savedRatio = currentChapterRatio;
+    settings = saveSettings(patch);
+    applySettingsToDocument(settings);
+    panels.refreshSettingsIfOpen(settings, { isComic: isComicMode() });
+
+    if (isComicMode()) {
+      if (patch.comicMode === 'strip') {
+        page.classList.remove('is-chrome-hidden');
+      }
+      comicEngine?.updateSettings({
+        mode: settings.comicMode,
+        direction: settings.comicDirection,
+        fit: settings.comicFit,
+      });
+      updateStatusBar();
+      return;
+    }
+
+    if (patch.mode && patch.mode !== prevMode) {
+      if (patch.mode === 'scroll') {
+        page.classList.remove('is-chrome-hidden');
+      }
+      mountActiveEngine();
+      void renderChapter(currentChapterIndex, savedRatio);
+      return;
+    }
+
+    // 字号、行距、版心宽度、字体改变后，保持当前 chapterRatio 重排定位
+    window.requestAnimationFrame(() => {
+      if (disposed) return;
+      if (settings.mode === 'paginated') {
+        pagedEngine?.relayoutPreserveRatio();
+      } else if (settings.mode === 'scroll') {
+        scrollEngine?.relayoutPreserveRatio();
+      }
+      updateStatusBar();
+    });
   };
 
   const panels = new ReaderPanels(page, {
@@ -576,6 +755,8 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
       if (bookmark.chapterIndex === currentChapterIndex) {
         if (isComicMode()) {
           comicEngine?.goToRatio(bookmark.chapterRatio);
+        } else if (settings.mode === 'cards') {
+          cardEngine?.goToRatio(bookmark.chapterRatio);
         } else if (settings.mode === 'paginated') {
           pagedEngine?.goToRatio(bookmark.chapterRatio);
         } else {
@@ -598,43 +779,7 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
     onToggleCurrentBookmark: () => {
       void toggleBookmarkAtCurrentPosition();
     },
-    onUpdateSettings: (patch) => {
-      const prevMode = settings.mode;
-      const savedRatio = currentChapterRatio;
-      settings = saveSettings(patch);
-      applySettingsToDocument(settings);
-      panels.refreshSettingsIfOpen(settings, { isComic: isComicMode() });
-
-      if (isComicMode()) {
-        if (patch.comicMode === 'strip') {
-          page.classList.remove('is-chrome-hidden');
-        }
-        comicEngine?.updateSettings({
-          mode: settings.comicMode,
-          direction: settings.comicDirection,
-          fit: settings.comicFit,
-        });
-        updateStatusBar();
-        return;
-      }
-
-      if (patch.mode && patch.mode !== prevMode) {
-        mountActiveEngine();
-        void renderChapter(currentChapterIndex, savedRatio);
-        return;
-      }
-
-      // 字号、行距、版心宽度、字体改变后，保持当前 chapterRatio 重排定位
-      window.requestAnimationFrame(() => {
-        if (disposed) return;
-        if (settings.mode === 'paginated') {
-          pagedEngine?.relayoutPreserveRatio();
-        } else {
-          scrollEngine?.relayoutPreserveRatio();
-        }
-        updateStatusBar();
-      });
-    },
+    onUpdateSettings: applySettingsPatch,
   });
 
   const commitSeekPercent = (percent: number) => {
@@ -644,6 +789,8 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
       currentChapterRatio = target.chapterRatio;
       if (isComicMode()) {
         comicEngine?.goToRatio(target.chapterRatio);
+      } else if (settings.mode === 'cards') {
+        cardEngine?.goToRatio(target.chapterRatio);
       } else if (settings.mode === 'paginated') {
         pagedEngine?.goToRatio(target.chapterRatio);
       } else {
@@ -813,6 +960,17 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
       return;
     }
 
+    if (settings.mode === 'cards' && cardEngine) {
+      if (event.key === 'ArrowRight' || event.key === 'PageDown' || event.key === ' ') {
+        event.preventDefault();
+        cardEngine.nextCard();
+      } else if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
+        event.preventDefault();
+        cardEngine.prevCard();
+      }
+      return;
+    }
+
     if (settings.mode === 'paginated' && pagedEngine) {
       if (event.key === 'ArrowRight' || event.key === 'PageDown' || event.key === ' ') {
         event.preventDefault();
@@ -864,6 +1022,8 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
         }
 
         parsedComic = comic;
+        currentBookTitle = meta.title;
+        currentBookAuthor = meta.author;
         chapterCharCounts = comic.chapters.map((c) => Math.max(1, c.pages.length));
         bookmarks = savedBookmarks;
         bookTitleEl.textContent = meta.title;
@@ -892,6 +1052,8 @@ export function mountReaderView(container: HTMLElement, bookId: string): () => v
       }
 
       parsedBook = book;
+      currentBookTitle = meta.title;
+      currentBookAuthor = meta.author;
       chapterCharCounts = book.chapters.map((c) => Math.max(1, c.charCount));
       bookmarks = savedBookmarks;
       bookTitleEl.textContent = meta.title;

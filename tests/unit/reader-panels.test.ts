@@ -55,6 +55,15 @@ describe('ReaderPanels', () => {
 
     panels.openSettings({ ...DEFAULT_READER_SETTINGS });
     expect(panels.getActivePanel()).toBe('settings');
+    const cardsModeBtn = host.querySelector('[data-testid="mode-cards"]') as HTMLButtonElement | null;
+    expect(cardsModeBtn).not.toBeNull();
+    expect(cardsModeBtn!.classList.contains('is-active')).toBe(true);
+    expect(host.querySelector('[data-testid="mode-scroll"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="mode-paginated"]')).not.toBeNull();
+    (host.querySelector('[data-testid="mode-scroll"]') as HTMLButtonElement).click();
+    expect(onUpdateSettings).toHaveBeenCalledWith({ mode: 'scroll' });
+    cardsModeBtn!.click();
+    expect(onUpdateSettings).toHaveBeenCalledWith({ mode: 'cards' });
     (host.querySelector('[data-testid="theme-dark"]') as HTMLButtonElement).click();
     expect(onUpdateSettings).toHaveBeenCalledWith({ theme: 'dark' });
 
