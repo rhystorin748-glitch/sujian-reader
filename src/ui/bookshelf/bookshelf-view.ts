@@ -10,6 +10,7 @@ import {
   saveBookshelfSort,
 } from '../../core/bookshelf.js';
 import { importBookFiles, type DuplicateStrategy } from '../../core/importer.js';
+import { ensureInitialSampleBooksSeeded, loadSampleBooksNow } from '../../core/sample-books.js';
 import { promptPwaInstall, subscribeInstallAvailability } from '../../pwa/pwa-manager.js';
 import { deleteBook, listBooks } from '../../storage/book-store.js';
 import { applySettingsToDocument, loadSettings, saveSettings } from '../../storage/settings-store.js';
@@ -272,15 +273,43 @@ export function mountBookshelfView(container: HTMLElement): () => void {
         </svg>
       </div>
       <h2 class="empty-shelf-title">书架还是空的</h2>
-      <p class="empty-shelf-desc">将本地 .epub、.txt 电子书或 .cbz、.zip 漫画拖拽到此处，或点击下方按钮导入。<br/>所有文件、进度与书签均保存在当前浏览器本地。</p>
+      <p class="empty-shelf-desc">将本地 .epub、.txt 电子书或 .cbz、.zip 漫画拖拽到此处，或先载入内置体验样本感受「一笺一读」。<br/>所有文件、进度与书签均保存在当前浏览器本地。</p>
     `;
+    const ctaRow = document.createElement('div');
+    ctaRow.className = 'empty-shelf-actions';
+
     const cta = document.createElement('button');
     cta.type = 'button';
     cta.className = 'btn btn-primary';
     cta.textContent = '选择本地电子书 / 漫画';
     cta.dataset.testid = 'empty-import-btn';
     cta.addEventListener('click', () => fileInput.click());
-    empty.appendChild(cta);
+
+    const loadSamplesBtn = document.createElement('button');
+    loadSamplesBtn.type = 'button';
+    loadSamplesBtn.className = 'btn btn-secondary';
+    loadSamplesBtn.textContent = '载入体验样本';
+    loadSamplesBtn.dataset.testid = 'empty-load-samples-btn';
+    loadSamplesBtn.addEventListener('click', async () => {
+      if (importing) return;
+      loadSamplesBtn.disabled = true;
+      loadSamplesBtn.textContent = '载入中…';
+      try {
+        const added = await loadSampleBooksNow();
+        if (added > 0) {
+          showToast(`已载入 ${added} 本体验样本`);
+        }
+        await refreshBooks();
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '载入体验样本失败', 'error');
+      } finally {
+        loadSamplesBtn.disabled = false;
+        loadSamplesBtn.textContent = '载入体验样本';
+      }
+    });
+
+    ctaRow.append(cta, loadSamplesBtn);
+    empty.appendChild(ctaRow);
     emptyHost.appendChild(empty);
   };
 
@@ -648,7 +677,16 @@ export function mountBookshelfView(container: HTMLElement): () => void {
   window.addEventListener('dragleave', onDragLeave);
   window.addEventListener('drop', onDrop);
 
-  void refreshBooks();
+  void (async () => {
+    try {
+      await ensureInitialSampleBooksSeeded();
+    } catch {
+      // 样本初始化失败不影响正常使用书架
+    }
+    if (!disposed) {
+      await refreshBooks();
+    }
+  })();
 
   return () => {
     disposed = true;
