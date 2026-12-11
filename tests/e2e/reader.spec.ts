@@ -446,11 +446,11 @@ test.describe('本地 Web 电子书阅读器端到端验收', () => {
     }
 
     // 主题切换同步 <meta name="theme-color">
-    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#f7f5f0');
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#f7f7f4');
     await page.getByTestId('bookshelf-theme-toggle').click();
-    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#f3ebd8');
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#f1ece1');
     await page.getByTestId('bookshelf-theme-toggle').click();
-    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#15181e');
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#111213');
 
     // 2. 导入复杂真实 EPUB 验证封面提取、SVG 插图渲染、自闭合 XHTML 锚点与跨章脚注
     await page.getByTestId('book-file-input').setInputFiles([

@@ -20,9 +20,39 @@ const CONTAINER_TAGS = new Set(['div', 'section', 'article', 'main', 'header', '
 const HEADING_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
 const RICH_TAGS = new Set(['table', 'pre']);
 const TEXT_BLOCK_TAGS = new Set(['p', 'blockquote', 'li', 'dt', 'dd']);
+const CLOSING_QUOTES_RE = /^[”’」』"'）】)\]]+/;
 
 function normalizeText(value: string): string {
   return value.replace(/\s+/g, ' ').trim();
+}
+
+/** 提取元素文本并保留 <br> 显式断行（适合诗词、歌词与画册 PNG 分行导出） */
+function extractTextPreservingBr(el: Element): string {
+  const parts: string[] = [];
+  const visit = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      parts.push(node.nodeValue ?? '');
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const childEl = node as Element;
+    if (childEl.tagName.toLowerCase() === 'br') {
+      parts.push('\n');
+      return;
+    }
+    for (const child of Array.from(childEl.childNodes)) {
+      visit(child);
+    }
+  };
+  visit(el);
+
+  return parts
+    .join('')
+    .split('\n')
+    .map((line) => line.replace(/[ \t\r\f\v]+/g, ' ').trim())
+    .filter((line, idx, arr) => line.length > 0 || (idx > 0 && idx < arr.length - 1 && arr[idx - 1] !== ''))
+    .join('\n')
+    .trim();
 }
 
 function escapeHtml(text: string): string {
@@ -68,21 +98,124 @@ function extractSvgImageSrc(svg: Element): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(cloned.outerHTML)}`;
 }
 
+function joinUnitsWithSmartSpace(left: string, right: string): string {
+  if (!left) return right;
+  if (!right) return left;
+  const needsSpace =
+    /[A-Za-z0-9.,!?;:'")\]…]$/.test(left) && /^[A-Za-z0-9"'(\[]/.test(right);
+  return needsSpace ? `${left} ${right}` : `${left}${right}`;
+}
+
+/** 无损扫描切句：支持中英文句末标点、中文省略号……、连续标点及紧随闭合引号，绝不丢弃任何标点 */
+function scanSentencesLossless(text: string): string[] {
+  const sentences: string[] = [];
+  let start = 0;
+  let i = 0;
+  const len = text.length;
+
+  while (i < len) {
+    const ch = text[i]!;
+    let isTerminal = false;
+
+    if (ch === '。' || ch === '！' || ch === '？') {
+      isTerminal = true;
+    } else if (ch === '…') {
+      while (i + 1 < len && text[i + 1] === '…') i++;
+      isTerminal = true;
+    } else if (ch === '.' || ch === '!' || ch === '?') {
+      // 吞并连续英文标点（如 ... / ?!）
+      while (i + 1 < len && (text[i + 1] === '.' || text[i + 1] === '!' || text[i + 1] === '?')) {
+        i++;
+      }
+      const nextChar = text[i + 1];
+      if (!nextChar || /\s/.test(nextChar) || CLOSING_QUOTES_RE.test(nextChar)) {
+        isTerminal = true;
+      }
+    }
+
+    if (isTerminal) {
+      // 吞并紧随的闭合引号/括号及连续重复标点（例如 。”！”）
+      let advance = true;
+      while (advance && i + 1 < len) {
+        const rest = text.slice(i + 1);
+        const quoteMatch = rest.match(CLOSING_QUOTES_RE);
+        if (quoteMatch) {
+          i += quoteMatch[0].length;
+          continue;
+        }
+        const next = text[i + 1]!;
+        if (next === '。' || next === '！' || next === '？' || next === '!' || next === '?' || next === '…') {
+          i++;
+          continue;
+        }
+        advance = false;
+      }
+
+      const slice = text.slice(start, i + 1).trim();
+      if (slice) sentences.push(slice);
+      i++;
+      while (i < len && /\s/.test(text[i]!)) i++;
+      start = i;
+      continue;
+    }
+
+    i++;
+  }
+
+  const tail = text.slice(start).trim();
+  if (tail) sentences.push(tail);
+  return sentences;
+}
+
+/** 无损扫描次级子句（按中英文逗号/分号/冒号切分，保留全部重复标点） */
+function scanClausesLossless(text: string): string[] {
+  const clauses: string[] = [];
+  let start = 0;
+  let i = 0;
+  const len = text.length;
+
+  while (i < len) {
+    const ch = text[i]!;
+    if (ch === '，' || ch === '；' || ch === '：' || ch === ',' || ch === ';') {
+      while (
+        i + 1 < len &&
+        (text[i + 1] === '，' ||
+          text[i + 1] === '；' ||
+          text[i + 1] === '：' ||
+          text[i + 1] === ',' ||
+          text[i + 1] === ';')
+      ) {
+        i++;
+      }
+      const quoteMatch = text.slice(i + 1).match(CLOSING_QUOTES_RE);
+      if (quoteMatch) {
+        i += quoteMatch[0].length;
+      }
+      const slice = text.slice(start, i + 1).trim();
+      if (slice) clauses.push(slice);
+      i++;
+      while (i < len && /\s/.test(text[i]!)) i++;
+      start = i;
+      continue;
+    }
+    i++;
+  }
+
+  const tail = text.slice(start).trim();
+  if (tail) clauses.push(tail);
+  return clauses;
+}
+
 function splitLongUnit(text: string, maxLen: number): string[] {
   if (text.length <= maxLen) return [text];
 
-  // 先尝试按次级标点（逗号、分号、冒号）切分
-  const clauseRegex = /[^，；：,;]+[，；：,;]?[”’」』"'）】)]*/g;
-  const clauses = (text.match(clauseRegex) ?? [text])
-    .map((part) => part.trim())
-    .filter(Boolean);
-
+  const clauses = scanClausesLossless(text);
   const pieces: string[] = [];
+
   const pushWithHardCap = (segment: string) => {
     let remaining = segment;
     while (remaining.length > maxLen) {
       let cut = maxLen;
-      // 若为英文或带空格文本，优先在空格边界断开
       const spaceIdx = remaining.lastIndexOf(' ', maxLen);
       if (spaceIdx >= Math.floor(maxLen * 0.6)) {
         cut = spaceIdx;
@@ -107,11 +240,14 @@ function splitLongUnit(text: string, maxLen: number): string[] {
 
     if (!buffer) {
       buffer = clause;
-    } else if (buffer.length + clause.length <= TARGET_CARD_MAX_CHARS) {
-      buffer += clause;
     } else {
-      pieces.push(buffer);
-      buffer = clause;
+      const candidate = joinUnitsWithSmartSpace(buffer, clause);
+      if (candidate.length <= TARGET_CARD_MAX_CHARS) {
+        buffer = candidate;
+      } else {
+        pieces.push(buffer);
+        buffer = clause;
+      }
     }
   }
   if (buffer) pieces.push(buffer);
@@ -124,13 +260,7 @@ function splitParagraphIntoChunks(paragraphText: string): string[] {
   if (!clean) return [];
   if (clean.length <= HARD_CARD_MAX_CHARS) return [clean];
 
-  // 按中英文句末标点拆句，吞并紧随的闭合引号/括号
-  const sentenceRegex =
-    /(?:[^。！？!?….]|\.(?!\s|$)|…(?!$))+(?:[。！？!?]+|…+|\.(?=\s|$))?[”’」』"'）】)]*/g;
-  const rawSentences = (clean.match(sentenceRegex) ?? [clean])
-    .map((s) => s.trim())
-    .filter(Boolean);
-
+  const rawSentences = scanSentencesLossless(clean);
   const atomicUnits: string[] = [];
   for (const sentence of rawSentences) {
     if (sentence.length > HARD_CARD_MAX_CHARS) {
@@ -148,8 +278,7 @@ function splitParagraphIntoChunks(paragraphText: string): string[] {
       current = unit;
       continue;
     }
-    const separator = /[A-Za-z0-9]$/.test(current) && /^[A-Za-z0-9]/.test(unit) ? ' ' : '';
-    const candidate = `${current}${separator}${unit}`;
+    const candidate = joinUnitsWithSmartSpace(current, unit);
     if (candidate.length <= TARGET_CARD_MAX_CHARS) {
       current = candidate;
     } else {
@@ -244,22 +373,35 @@ export function splitChapterHtmlToCards(html: string): ReadingCard[] {
     const tag = el.tagName.toLowerCase();
     const anchors = collectAnchors(el);
 
-    // 检查仅含图片的段落（如 <p><img .../></p>）
-    const mediaEl = el.querySelector('img, svg');
-    const text = normalizeText(el.textContent ?? '');
-    if (mediaEl && text.length <= 24) {
-      const isSvg = mediaEl.tagName.toLowerCase() === 'svg';
-      const src = isSvg
-        ? extractSvgImageSrc(mediaEl)
-        : (mediaEl.getAttribute('src') ?? '').trim();
-      const alt = (mediaEl.getAttribute('alt') ?? '').trim();
-      if (src) {
-        pushImageCard(src, alt, text, anchors);
-        return;
+    // 检查含一张或多张图片且几乎无正文的段落（如 <p><img .../><img .../></p>）
+    const mediaEls = Array.from(el.querySelectorAll('img, svg')).filter(
+      (node) => !node.parentElement?.closest('svg'),
+    );
+    const preservedText = extractTextPreservingBr(el);
+    const flatText = normalizeText(preservedText);
+
+    if (mediaEls.length > 0 && flatText.length <= 24) {
+      let emitted = 0;
+      for (const mediaEl of mediaEls) {
+        const isSvg = mediaEl.tagName.toLowerCase() === 'svg';
+        const src = isSvg
+          ? extractSvgImageSrc(mediaEl)
+          : (mediaEl.getAttribute('src') ?? '').trim();
+        const alt = (mediaEl.getAttribute('alt') ?? '').trim();
+        if (src) {
+          pushImageCard(
+            src,
+            alt,
+            emitted === mediaEls.length - 1 ? flatText : '',
+            emitted === 0 ? anchors : [],
+          );
+          emitted++;
+        }
       }
+      if (emitted > 0) return;
     }
 
-    if (!text) {
+    if (!flatText) {
       if (anchors.length > 0) {
         pendingAnchors.push(...anchors);
       }
@@ -267,8 +409,9 @@ export function splitChapterHtmlToCards(html: string): ReadingCard[] {
     }
 
     const isBlockquote = tag === 'blockquote';
+    const hasExplicitLineBreaks = preservedText.includes('\n');
 
-    if (text.length <= HARD_CARD_MAX_CHARS) {
+    if (preservedText.length <= HARD_CARD_MAX_CHARS) {
       const innerHtml = el.innerHTML.trim();
       const wrappedHtml = isBlockquote
         ? `<blockquote>${innerHtml}</blockquote>`
@@ -279,13 +422,14 @@ export function splitChapterHtmlToCards(html: string): ReadingCard[] {
       if (
         !pendingHeading &&
         !isBlockquote &&
+        !hasExplicitLineBreaks &&
         prev &&
         prev.kind === 'text' &&
         prev.mergeable &&
         prev.paragraphCount < 2 &&
-        prev.text.length + text.length <= SHORT_MERGE_MAX_CHARS
+        prev.text.length + preservedText.length <= SHORT_MERGE_MAX_CHARS
       ) {
-        prev.text = `${prev.text}\n${text}`;
+        prev.text = `${prev.text}\n${preservedText}`;
         prev.html = `${prev.html}${wrappedHtml}`;
         prev.paragraphCount += 1;
         prev.anchorIds = Array.from(new Set([...prev.anchorIds, ...anchors, ...pendingAnchors]));
@@ -295,17 +439,17 @@ export function splitChapterHtmlToCards(html: string): ReadingCard[] {
 
       pushCard({
         kind: 'text',
-        text,
+        text: preservedText,
         html: wrappedHtml,
         anchorIds: anchors,
         paragraphCount: 1,
-        mergeable: !isBlockquote,
+        mergeable: !isBlockquote && !hasExplicitLineBreaks,
       });
       return;
     }
 
     // 超长段落拆分为多张轻笺卡片
-    const chunks = splitParagraphIntoChunks(text);
+    const chunks = splitParagraphIntoChunks(flatText);
     chunks.forEach((chunk, idx) => {
       const safeHtml = isBlockquote
         ? `<blockquote><p>${escapeHtml(chunk)}</p></blockquote>`
@@ -354,7 +498,6 @@ export function splitChapterHtmlToCards(html: string): ReadingCard[] {
       }
       if (headingText.length <= SHORT_HEADING_MAX_CHARS) {
         if (pendingHeading) {
-          // 连续短标题时先把前一个落盘
           const prevHeading = pendingHeading;
           const prevAnchors = pendingAnchors;
           pendingHeading = undefined;
@@ -414,6 +557,12 @@ export function splitChapterHtmlToCards(html: string): ReadingCard[] {
         pushImageCard(src, caption || '插图', caption, anchors);
         return;
       }
+      // 非图片 figure（如 <figure><table>...</table></figure> 或 <figure><pre>...</pre></figure>）递归遍历子节点，避免绕过 rich 保护
+      if (anchors.length > 0) pendingAnchors.push(...anchors);
+      for (const child of Array.from(el.childNodes)) {
+        walkNode(child);
+      }
+      return;
     }
 
     if (tag === 'img') {
@@ -457,7 +606,6 @@ export function splitChapterHtmlToCards(html: string): ReadingCard[] {
       return;
     }
 
-    // 其它行内或未知元素兜底按文本块处理
     pushTextBlock(el);
   };
 
@@ -465,7 +613,6 @@ export function splitChapterHtmlToCards(html: string): ReadingCard[] {
     walkNode(child);
   }
 
-  // 若章节只有短标题而无后续正文，保留为独立卡片
   if (pendingHeading) {
     const headingText = pendingHeading;
     const anchors = pendingAnchors;

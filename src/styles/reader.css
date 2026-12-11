@@ -261,6 +261,7 @@
   background-color: var(--bg-page);
   overflow: hidden;
   user-select: text;
+  touch-action: pan-y;
 }
 
 .editorial-card {
@@ -344,9 +345,17 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: flex-start;
   padding: 28px 0;
   overflow-y: auto;
+}
+
+.editorial-card-body > :first-child {
+  margin-top: auto;
+}
+
+.editorial-card-body > :last-child {
+  margin-bottom: auto;
 }
 
 .editorial-card-heading {
@@ -403,6 +412,7 @@
   line-height: 1.65;
   overflow: auto;
   max-height: 100%;
+  touch-action: auto;
 }
 
 .editorial-card-footer {

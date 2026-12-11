@@ -116,4 +116,42 @@ describe('splitChapterHtmlToCards', () => {
     expect(cards[2]!.anchorIds).toContain('data-table');
     expect(cards[2]!.html).toContain('<table');
   });
+
+  it('preserves English spaces, Chinese ellipses, repeated punctuation, non-image figures, multi-image paragraphs, and verse br lines', () => {
+    // 1. 英文句子合并应保留空格，不粘连
+    const enPara =
+      'The morning sun rose quietly over the quiet valley. A gentle breeze moved across the narrow stone street. Every single window began to glow with warm golden light while the small harbor woke up slowly.';
+    const enCards = splitChapterHtmlToCards(`<p>${enPara}</p>`);
+    expect(enCards.length).toBeGreaterThanOrEqual(2);
+    expect(enCards[0]!.text).toContain('valley. A gentle');
+    expect(enCards.map((c) => c.text).join(' ')).toContain('harbor woke up slowly.');
+
+    // 2. 中文省略号 …… 可正常断句且不丢连续标点（段落超 150 字触发拆卡）
+    const ellipsisPara =
+      '他停下了脚步，抬头望向灰蒙蒙的天空，远处的云层压得很低，仿佛随时都会落下一场绵长而安静的春雨……窗外的细雨不知何时又落了下来，顺着青瓦屋檐滴落到石阶上，敲打着檐下微微摇晃的旧铜铃……“你听见了吗？”！”远处终于传来熟悉而温柔的钟声，穿过潮湿的空气回荡在安静的巷口，路灯一盏接一盏亮起，整个院子在深沉的暮色中慢慢安静了下来。';
+    const ellipsisCards = splitChapterHtmlToCards(`<p>${ellipsisPara}</p>`);
+    expect(ellipsisCards.length).toBeGreaterThanOrEqual(2);
+    const joinedEllipsis = ellipsisCards.map((c) => c.text).join('');
+    expect(joinedEllipsis).toContain('……');
+    expect(joinedEllipsis).toContain('“你听见了吗？”！”');
+
+    // 3. 非图片 <figure><table> 应识别为 rich 卡片
+    const figTableCards = splitChapterHtmlToCards(
+      '<figure id="fig-tbl"><table><tr><td>数据</td></tr></table><figcaption>表1</figcaption></figure>',
+    );
+    expect(figTableCards.some((c) => c.kind === 'rich')).toBe(true);
+
+    // 4. 单段落多图不应丢弃后续图片
+    const multiImgCards = splitChapterHtmlToCards(
+      '<p><img src="blob:a" alt="图一" /><img src="blob:b" alt="图二" /></p>',
+    );
+    expect(multiImgCards).toHaveLength(2);
+    expect(multiImgCards[0]!.imageSrc).toBe('blob:a');
+    expect(multiImgCards[1]!.imageSrc).toBe('blob:b');
+
+    // 5. 诗词 <br> 保留换行符
+    const verseCards = splitChapterHtmlToCards('<p>床前明月光<br/>疑是地上霜</p>');
+    expect(verseCards).toHaveLength(1);
+    expect(verseCards[0]!.text).toBe('床前明月光\n疑是地上霜');
+  });
 });

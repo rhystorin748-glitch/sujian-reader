@@ -129,6 +129,7 @@ export class CardEngine {
 
     this.viewport.addEventListener('pointerdown', this.handlePointerDown);
     this.viewport.addEventListener('pointerup', this.handlePointerUp);
+    this.viewport.addEventListener('pointercancel', this.handlePointerCancel);
     this.viewport.addEventListener('click', this.handleViewportClick);
   }
 
@@ -219,6 +220,7 @@ export class CardEngine {
     }
     this.viewport.removeEventListener('pointerdown', this.handlePointerDown);
     this.viewport.removeEventListener('pointerup', this.handlePointerUp);
+    this.viewport.removeEventListener('pointercancel', this.handlePointerCancel);
     this.viewport.removeEventListener('click', this.handleViewportClick);
   }
 
@@ -329,11 +331,16 @@ export class CardEngine {
   }
 
   private readonly handlePointerDown = (event: PointerEvent): void => {
+    this.suppressNextClick = false;
     this.pointerDownPos = {
       x: event.clientX,
       y: event.clientY,
       pointerType: event.pointerType,
     };
+  };
+
+  private readonly handlePointerCancel = (): void => {
+    this.pointerDownPos = null;
   };
 
   private readonly handlePointerUp = (event: PointerEvent): void => {

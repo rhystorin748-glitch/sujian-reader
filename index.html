@@ -8,7 +8,7 @@
       name="description"
       content="纯本地运行的极简 Web 电子书与漫画阅读器，支持 EPUB、TXT、CBZ/ZIP 离线阅读、自动续读、书签与本地数据备份"
     />
-    <meta name="theme-color" content="#f7f5f0" />
+    <meta name="theme-color" content="#f7f7f4" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -23,7 +23,7 @@
           var raw = localStorage.getItem('local-ebook-reader:settings:v1');
           if (!raw) return;
           var parsed = JSON.parse(raw);
-          var colors = { light: '#f7f5f0', sepia: '#f3ebd8', dark: '#15181e' };
+          var colors = { light: '#f7f7f4', sepia: '#f1ece1', dark: '#111213' };
           if (parsed && colors[parsed.theme]) {
             document.documentElement.dataset.theme = parsed.theme;
             var meta = document.querySelector('meta[name="theme-color"]');

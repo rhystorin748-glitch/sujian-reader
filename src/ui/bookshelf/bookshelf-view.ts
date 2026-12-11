@@ -291,18 +291,25 @@ export function mountBookshelfView(container: HTMLElement): () => void {
     loadSamplesBtn.textContent = '载入体验样本';
     loadSamplesBtn.dataset.testid = 'empty-load-samples-btn';
     loadSamplesBtn.addEventListener('click', async () => {
-      if (importing) return;
+      if (importing || disposed) return;
+      importing = true;
+      importBtn.disabled = true;
       loadSamplesBtn.disabled = true;
       loadSamplesBtn.textContent = '载入中…';
       try {
         const added = await loadSampleBooksNow();
+        if (disposed) return;
         if (added > 0) {
           showToast(`已载入 ${added} 本体验样本`);
         }
         await refreshBooks();
       } catch (err) {
-        showToast(err instanceof Error ? err.message : '载入体验样本失败', 'error');
+        if (!disposed) {
+          showToast(err instanceof Error ? err.message : '载入体验样本失败', 'error');
+        }
       } finally {
+        importing = false;
+        importBtn.disabled = false;
         loadSamplesBtn.disabled = false;
         loadSamplesBtn.textContent = '载入体验样本';
       }

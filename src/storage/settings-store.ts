@@ -117,9 +117,9 @@ export function saveSettings(patch: Partial<ReaderSettings>): ReaderSettings {
 }
 
 const THEME_META_COLORS: Record<ReaderTheme, string> = {
-  light: '#f7f5f0',
-  sepia: '#f3ebd8',
-  dark: '#15181e',
+  light: '#f7f7f4',
+  sepia: '#f1ece1',
+  dark: '#111213',
 };
 
 export function applySettingsToDocument(settings: ReaderSettings): void {

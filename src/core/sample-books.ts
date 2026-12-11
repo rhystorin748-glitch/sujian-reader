@@ -576,20 +576,32 @@ function markSamplesSeeded(): void {
   }
 }
 
+let inFlightSeedPromise: Promise<boolean> | null = null;
+
 /** 仅在首次空库访问时自动写入 2 本原创体验样本；老用户或删空书架后绝不强制回塞 */
 export async function ensureInitialSampleBooksSeeded(): Promise<boolean> {
   if (hasSeededSamples()) return false;
+  if (inFlightSeedPromise) return inFlightSeedPromise;
 
-  const existing = await listBooks();
-  if (existing.length > 0) {
-    markSamplesSeeded();
+  inFlightSeedPromise = (async () => {
+    const existing = await listBooks();
+    if (existing.length > 0) {
+      markSamplesSeeded();
+      return false;
+    }
+
+    const files = await buildSampleBooksFiles();
+    const result = await importBookFiles(files, { defaultDuplicateStrategy: 'skip' });
+    if (result.imported.length > 0 || result.skipped.length > 0) {
+      markSamplesSeeded();
+      return result.imported.length > 0;
+    }
     return false;
-  }
+  })().finally(() => {
+    inFlightSeedPromise = null;
+  });
 
-  markSamplesSeeded();
-  const files = await buildSampleBooksFiles();
-  const result = await importBookFiles(files, { defaultDuplicateStrategy: 'skip' });
-  return result.imported.length > 0;
+  return inFlightSeedPromise;
 }
 
 /** 手动重新载入 2 本原创体验样本（自动跳过书架已存在的样本） */
