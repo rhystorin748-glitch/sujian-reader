@@ -453,6 +453,14 @@ test.describe('本地 Web 电子书阅读器端到端验收', () => {
       expect(iconResp.status()).toBe(200);
     }
 
+    // 校验社交分享 OG 封面与元数据
+    await expect(page.locator('meta[property="og:image"]')).toHaveAttribute(
+      'content',
+      /og-cover\.png$/,
+    );
+    const ogResp = await request.get('/og-cover.png');
+    expect(ogResp.status()).toBe(200);
+
     // 主题切换同步 <meta name="theme-color">
     await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#f7f7f4');
     await page.getByTestId('bookshelf-theme-toggle').click();
@@ -575,6 +583,16 @@ test.describe('本地 Web 电子书阅读器端到端验收', () => {
     await expect(page.getByTestId('reader-chapter-progress')).toHaveText('第 2 / 3 页');
 
     await page.keyboard.press('ArrowLeft');
+    await expect(page.getByTestId('reader-chapter-progress')).toHaveText('第 3 / 3 页');
+
+    // 单页模式支持鼠标滚轮向上回翻上一页、冷却后向下翻回下一页
+    const comicBox = await page.getByTestId('comic-single-viewport').boundingBox();
+    expect(comicBox).not.toBeNull();
+    await page.mouse.move(comicBox!.x + comicBox!.width / 2, comicBox!.y + comicBox!.height / 2);
+    await page.mouse.wheel(0, -120);
+    await expect(page.getByTestId('reader-chapter-progress')).toHaveText('第 2 / 3 页');
+    await page.waitForTimeout(300);
+    await page.mouse.wheel(0, 120);
     await expect(page.getByTestId('reader-chapter-progress')).toHaveText('第 3 / 3 页');
 
     // 点击中间区域切换顶底栏显隐

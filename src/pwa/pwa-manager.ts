@@ -5,15 +5,26 @@ export interface BeforeInstallPromptEvent extends Event {
 }
 
 type InstallListener = (available: boolean) => void;
+type UpdateListener = () => void;
 
 let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
 const listeners = new Set<InstallListener>();
+const updateListeners = new Set<UpdateListener>();
+let updateAvailable = false;
 let initialized = false;
 
 function notifyListeners(): void {
   const available = canPromptInstall();
   for (const listener of listeners) {
     listener(available);
+  }
+}
+
+function notifyUpdateListeners(): void {
+  if (updateAvailable) return;
+  updateAvailable = true;
+  for (const listener of updateListeners) {
+    listener();
   }
 }
 
@@ -37,6 +48,61 @@ export function subscribeInstallAvailability(listener: InstallListener): () => v
   listener(canPromptInstall());
   return () => {
     listeners.delete(listener);
+  };
+}
+
+export function subscribeUpdateAvailable(listener: UpdateListener): () => void {
+  updateListeners.add(listener);
+  if (updateAvailable) {
+    listener();
+  }
+  return () => {
+    updateListeners.delete(listener);
+  };
+}
+
+export function applyPwaUpdate(): void {
+  if (typeof window !== 'undefined') {
+    window.location.reload();
+  }
+}
+
+export interface ServiceWorkerContainerLike {
+  controller: unknown;
+  addEventListener: (type: string, listener: () => void) => void;
+  removeEventListener?: (type: string, listener: () => void) => void;
+}
+
+/** 仅在已有旧 Service Worker 控制页面并切换至新版本时触发更新提示，避免首次安装误报 */
+export function attachServiceWorkerUpdateMonitor(
+  swContainer: ServiceWorkerContainerLike,
+  onUpdateReady: () => void,
+): { markUpdatePending: () => void; dispose: () => void } {
+  const hadInitialController = Boolean(swContainer.controller);
+  let updatePending = false;
+  let notified = false;
+
+  const fireOnce = () => {
+    if (notified) return;
+    notified = true;
+    onUpdateReady();
+  };
+
+  const handleControllerChange = () => {
+    if (hadInitialController || updatePending) {
+      fireOnce();
+    }
+  };
+
+  swContainer.addEventListener('controllerchange', handleControllerChange);
+
+  return {
+    markUpdatePending: () => {
+      updatePending = true;
+    },
+    dispose: () => {
+      swContainer.removeEventListener?.('controllerchange', handleControllerChange);
+    },
   };
 }
 
@@ -83,15 +149,24 @@ export function initPwa(): void {
   );
   if (isDev || !('serviceWorker' in navigator)) return;
 
+  const updateMonitor = attachServiceWorkerUpdateMonitor(navigator.serviceWorker, () => {
+    notifyUpdateListeners();
+  });
+
   const register = () => {
     navigator.serviceWorker
       .register('./sw.js', { scope: './' })
       .then((registration) => {
+        if (registration.waiting && navigator.serviceWorker.controller) {
+          updateMonitor.markUpdatePending();
+          registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+        }
         registration.addEventListener('updatefound', () => {
           const installing = registration.installing;
           if (!installing) return;
           installing.addEventListener('statechange', () => {
             if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+              updateMonitor.markUpdatePending();
               installing.postMessage({ type: 'SKIP_WAITING' });
             }
           });

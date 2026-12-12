@@ -5,6 +5,7 @@ import type {
   ComicReadingMode,
 } from '../../types/index.js';
 import { clampRatio } from '../../core/progress.js';
+import { canElementConsumeWheel, WheelPager } from './wheel-pager.js';
 
 export interface ComicEngineOptions {
   mode: ComicReadingMode;
@@ -55,6 +56,7 @@ export class ComicEngine {
   private singleRenderToken = 0;
   private chapterRenderToken = 0;
   private destroyed = false;
+  private readonly wheelPager: WheelPager;
 
   constructor(host: HTMLElement, options: ComicEngineOptions) {
     this.host = host;
@@ -67,6 +69,14 @@ export class ComicEngine {
       onRequestNextChapter: options.onRequestNextChapter,
       onToggleChrome: options.onToggleChrome,
     };
+    this.wheelPager = new WheelPager({
+      onNext: () => this.nextPage(),
+      onPrev: () => this.prevPage(),
+      shouldAllowNativeScroll: (_event, axis, delta) => {
+        if (axis !== 'y' || !this.singleViewport) return false;
+        return canElementConsumeWheel(this.singleViewport, 'y', delta);
+      },
+    });
   }
 
   private ratioToPageIndex(ratio: number, pageCount: number): number {
@@ -461,9 +471,15 @@ export class ComicEngine {
     this.singleViewport = viewport;
     this.singleImgEl = img;
     this.singlePlaceholderEl = placeholder;
+    this.wheelPager.reset();
+    viewport.addEventListener('wheel', this.handleSingleWheel, { passive: false });
 
     void this.renderSinglePage(this.currentPageIndex);
   }
+
+  private readonly handleSingleWheel = (event: WheelEvent): void => {
+    this.wheelPager.handleWheel(event);
+  };
 
   private async renderSinglePage(pageIndex: number): Promise<void> {
     if (!this.chapter || !this.singleImgEl || !this.singleViewport) return;
@@ -539,7 +555,11 @@ export class ComicEngine {
       this.stripScroller = null;
     }
     this.stripPageEls = [];
-    this.singleViewport = null;
+    if (this.singleViewport) {
+      this.singleViewport.removeEventListener('wheel', this.handleSingleWheel);
+      this.singleViewport = null;
+    }
+    this.wheelPager.reset();
     this.singleImgEl = null;
     this.singlePlaceholderEl = null;
   }

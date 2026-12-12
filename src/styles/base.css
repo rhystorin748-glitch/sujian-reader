@@ -324,3 +324,77 @@ input:focus-visible {
     transform: translateY(0);
   }
 }
+
+/* PWA update banner */
+.pwa-update-banner {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 1180;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: calc(100vw - 32px);
+  padding: 10px 12px 10px 16px;
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-md);
+  font-size: 13px;
+  animation: toast-in 180ms ease forwards;
+}
+
+.pwa-update-text {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.pwa-update-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pwa-update-reload-btn {
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background-color: var(--accent);
+  color: var(--bg-surface);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  transition: opacity var(--transition-fast);
+}
+
+.pwa-update-reload-btn:hover {
+  opacity: 0.86;
+}
+
+.pwa-update-dismiss-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-tertiary);
+  font-size: 16px;
+  line-height: 1;
+}
+
+.pwa-update-dismiss-btn:hover {
+  background-color: var(--bg-surface-muted);
+  color: var(--text-primary);
+}
+
+@media (max-width: 640px) {
+  .pwa-update-banner {
+    left: 16px;
+    right: 16px;
+    bottom: 16px;
+    justify-content: space-between;
+  }
+}

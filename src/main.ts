@@ -3,9 +3,10 @@ import './styles/base.css';
 import './styles/bookshelf.css';
 import './styles/reader.css';
 
-import { initPwa } from './pwa/pwa-manager.js';
+import { applyPwaUpdate, initPwa, subscribeUpdateAvailable } from './pwa/pwa-manager.js';
 import { applySettingsToDocument, loadSettings } from './storage/settings-store.js';
 import { mountBookshelfView } from './ui/bookshelf/bookshelf-view.js';
+import { showPwaUpdateBanner } from './ui/components/toast.js';
 import { mountReaderView } from './ui/reader/reader-view.js';
 import { getCurrentRoute, subscribeRoute, type AppRoute } from './ui/router.js';
 
@@ -15,6 +16,9 @@ export function bootstrap(): void {
 
   applySettingsToDocument(loadSettings());
   initPwa();
+  subscribeUpdateAvailable(() => {
+    showPwaUpdateBanner(() => applyPwaUpdate());
+  });
 
   let cleanupCurrentView: (() => void) | null = null;
 
